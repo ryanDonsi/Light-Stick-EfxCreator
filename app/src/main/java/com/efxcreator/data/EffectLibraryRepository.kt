@@ -37,7 +37,7 @@ class EffectLibraryRepository(context: Context) {
     @Synchronized
     fun save(slots: List<UserEffect?>) {
         try {
-            file.writeText(gson.toJson(Store(slots.filterNotNull())))
+            file.writeTextAtomically(gson.toJson(Store(slots.filterNotNull())))
         } catch (ex: Exception) {
             Log.e(TAG, "Error saving user effect library", ex)
         }

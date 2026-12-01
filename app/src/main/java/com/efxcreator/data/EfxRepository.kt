@@ -91,8 +91,18 @@ class EfxRepository(private val context: Context) {
         return File(directory, "$projectId.efx")
     }
 
+    // 직전에 저장했던 메타데이터. 본 파일을 읽지 못하면 이것으로 되살린다.
+    private val metadataBackupFile = File(context.filesDir, "efx_projects_metadata.json.bak")
+
+    private fun parseProjectsMetadata(file: File): List<EfxProjectMetadata> {
+        val type = object : TypeToken<List<EfxProjectMetadata>>() {}.type
+        return gson.fromJson<List<EfxProjectMetadata>>(file.readText(), type) ?: emptyList()
+    }
+
     /**
-     * 프로젝트 메타데이터 목록 로드
+     * 프로젝트 메타데이터 목록 로드.
+     * 파일이 깨져 읽을 수 없으면 직전 저장본(.bak)으로 되살리고, 그것도 안 되면 깨진 파일을 따로 보관한 뒤 빈 목록을 준다.
+     * (예전처럼 빈 목록만 주면 다음 저장이 깨진 파일을 덮어써 곡 목록 전체를 잃는다.)
      */
     fun loadProjectsMetadata(): List<EfxProjectMetadata> {
         if (!metadataFile.exists()) {
@@ -101,14 +111,21 @@ class EfxRepository(private val context: Context) {
         }
 
         return try {
-            val json = metadataFile.readText()
-            val type = object : TypeToken<List<EfxProjectMetadata>>() {}.type
-            val projects: List<EfxProjectMetadata> = gson.fromJson(json, type) ?: emptyList()
-            Log.d(TAG, "Loaded ${projects.size} projects")
-            projects
+            parseProjectsMetadata(metadataFile).also { Log.d(TAG, "Loaded ${it.size} projects") }
         } catch (e: Exception) {
             Log.e(TAG, "Error loading metadata", e)
-            emptyList()
+            val backup = runCatching { parseProjectsMetadata(metadataBackupFile) }.getOrNull()
+            // 깨진 파일은 지우지 않고 따로 남겨 둔다
+            runCatching {
+                metadataFile.copyTo(File(context.filesDir, "efx_projects_metadata.corrupt-${System.currentTimeMillis()}.json"))
+            }
+            if (backup != null) {
+                Log.w(TAG, "Restored ${backup.size} projects from metadata backup")
+                runCatching { metadataFile.writeTextAtomically(gson.toJson(backup)) }
+                backup
+            } else {
+                emptyList()
+            }
         }
     }
 
@@ -118,7 +135,11 @@ class EfxRepository(private val context: Context) {
     fun saveProjectsMetadata(metadata: List<EfxProjectMetadata>) {
         try {
             val json = gson.toJson(metadata)
-            metadataFile.writeText(json)
+            // 지금 파일이 정상이면 직전 저장본으로 남겨 둔다
+            if (metadataFile.exists() && runCatching { parseProjectsMetadata(metadataFile) }.isSuccess) {
+                metadataFile.copyTo(metadataBackupFile, overwrite = true)
+            }
+            metadataFile.writeTextAtomically(json)
             Log.d(TAG, "Saved ${metadata.size} projects to ${metadataFile.absolutePath}")
         } catch (e: Exception) {
             Log.e(TAG, "Error saving metadata", e)
@@ -256,10 +277,10 @@ class EfxRepository(private val context: Context) {
                 Log.d(TAG, "✅ Corrected header.entryCount to ${correctedHeader.entryCount}")
 
                 // 수정된 Efx 사용
-                correctedEfx.write(efxFile)
+                efxFile.writeBytesAtomically(correctedEfx.toByteArray())
             } else {
                 // 정상적으로 저장
-                efx.write(efxFile)
+                efxFile.writeBytesAtomically(efx.toByteArray())
             }
 
             // ✅ 디버깅: 저장 후 파일 확인
@@ -399,7 +420,7 @@ class EfxRepository(private val context: Context) {
 
     fun saveAnalysis(projectId: String, analysis: com.efxcreator.music.MusicAnalysis) {
         try {
-            getAnalysisFile(projectId).writeText(gson.toJson(analysis))
+            getAnalysisFile(projectId).writeTextAtomically(gson.toJson(analysis))
         } catch (e: Exception) {
             Log.e(TAG, "Error saving analysis for $projectId", e)
         }

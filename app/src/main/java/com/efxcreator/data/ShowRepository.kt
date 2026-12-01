@@ -29,7 +29,7 @@ class ShowRepository(context: Context) {
     @Synchronized
     fun save(shows: List<Show>) {
         try {
-            file.writeText(gson.toJson(shows))
+            file.writeTextAtomically(gson.toJson(shows))
         } catch (e: Exception) {
             Log.e(TAG, "Error saving shows", e)
         }
