@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.mapNotNull
 import com.lightstick.device.ConnectionState
 import kotlinx.coroutines.launch
@@ -271,9 +272,8 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         Log.d(TAG, "startScan: ${SCAN_SECONDS}s (name filter LS/GL/RL)")
         try {
             LSBluetooth.startScan(SCAN_SECONDS) { device ->
-                if (_found.value.none { it.mac == device.mac }) {
-                    _found.value = _found.value + device
-                }
+                // 콜백이 어느 스레드에서 오든 확인과 추가를 한 번에 해서 같은 기기가 두 번 들어가거나 빠지지 않게 한다
+                _found.update { list -> if (list.any { it.mac == device.mac }) list else list + device }
             }
         } catch (e: Exception) {
             Log.e(TAG, "startScan failed", e)
