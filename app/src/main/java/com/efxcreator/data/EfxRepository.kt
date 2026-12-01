@@ -39,28 +39,10 @@ class EfxRepository(private val context: Context) {
     private val metadataFile = File(context.filesDir, "efx_projects_metadata.json")
 
     /**
-     * EFX 저장 디렉토리 반환
+     * EFX 작업 파일 디렉토리. 저장소 설정과 상관없이 항상 앱 내부 저장소다.
+     * 사용자가 고른 폴더에는 EfxFolderMirror 가 `공연명/곡명.efx` 사본만 만든다 (폴더 선택기와 같은 방식).
      */
-    private fun getEfxDirectory(): File {
-        val path = prefs.efxStoragePath
-
-        return when {
-            path == PreferencesManager.EFX_PATH_INTERNAL -> {
-                // 앱 내부 저장소
-                context.filesDir
-            }
-            path.startsWith("content://") -> {
-                // DocumentFile URI: 내부 저장소를 임시 사용
-                // TODO: DocumentFile API를 통한 파일 작업 구현 필요
-                context.filesDir
-            }
-            else -> {
-                // 일반 폴더 경로(예: /storage/emulated/0/Effects): 작업 파일은 내부 저장소에 두고
-                // 그 폴더에는 EfxFolderMirror 가 `공연명/곡명.efx` 사본만 만든다 (폴더 선택기와 같은 방식)
-                context.filesDir
-            }
-        }
-    }
+    private fun getEfxDirectory(): File = context.filesDir
 
     /**
      * 음악 불러오기 디렉토리 반환
@@ -476,41 +458,8 @@ class EfxRepository(private val context: Context) {
         }
 
         Log.d(TAG, "Changing EFX storage from $oldPath to $newPath")
-
-        // 기존 디렉토리
-        val oldDir = getEfxDirectory()
-
-        // 경로 변경
+        // 작업 파일은 항상 앱 내부 저장소에 있으므로 옮길 것이 없다. 새 폴더에 공연명/곡명.efx 사본만 만든다.
         prefs.efxStoragePath = newPath
-
-        // 새 디렉토리
-        val newDir = getEfxDirectory()
-
-        // URI 경로인 경우 파일 이동 스킵 (DocumentFile API 필요)
-        if (newPath.startsWith("content://")) {
-            Log.d(TAG, "New path is URI, skipping file migration")
-            // 새 폴더에 공연명/곡명.efx 사본을 만들어 둔다
-            EfxFolderMirror(context).syncAllAsync()
-            return
-        }
-
-        // 모든 EFX 파일 이동
-        val projects = loadProjectsMetadata()
-
-        projects.forEach { project ->
-            try {
-                val oldFile = File(oldDir, "${project.id}.efx")
-                val newFile = File(newDir, "${project.id}.efx")
-
-                if (oldFile.exists() && oldFile != newFile) {
-                    oldFile.copyTo(newFile, overwrite = true)
-                    oldFile.delete()
-                    Log.d(TAG, "Moved ${project.id}.efx from ${oldFile.path} to ${newFile.path}")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error moving EFX file for ${project.id}", e)
-            }
-        }
 
         EfxFolderMirror(context).syncAllAsync()
         Log.d(TAG, "EFX storage path changed successfully")
@@ -637,23 +586,4 @@ class EfxRepository(private val context: Context) {
         }
     }
 
-    /**
-     * 디버그: 저장된 모든 파일 목록 출력
-     */
-    fun debugListFiles() {
-        Log.d(TAG, "=== EFX Storage Path: ${prefs.efxStoragePath} ===")
-        Log.d(TAG, "=== EFX Storage Info: ${getEfxStorageInfo()} ===")
-        Log.d(TAG, "=== Music Load Path: ${prefs.musicLoadPath} ===")
-        Log.d(TAG, "=== Music Load Info: ${getMusicLoadInfo()} ===")
-        Log.d(TAG, "=== Files in EFX directory ===")
-
-        val efxDir = getEfxDirectory()
-        Log.d(TAG, "Directory: ${efxDir.absolutePath}")
-
-        efxDir.listFiles()?.forEach { file ->
-            Log.d(TAG, "File: ${file.name}, Size: ${file.length()} bytes")
-        } ?: Log.d(TAG, "No files found or directory is empty")
-
-        Log.d(TAG, "=============================")
-    }
 }
