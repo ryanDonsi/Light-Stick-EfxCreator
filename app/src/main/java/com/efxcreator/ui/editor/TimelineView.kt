@@ -480,10 +480,19 @@ fun TimelineView(
         if (selectModeState || idx !in list.indices || !EfxResize.resizable(list[idx])) return null
         if (y < laneTop || y > laneTop + laneH) return null
         val b = TimelineMath.blocks(list, currentDuration)[idx]
-        val dl = abs(x - state.xOfMs(b.startMs.toFloat()))
-        val dr = abs(x - state.xOfMs(b.endMs.toFloat()))
-        if (min(dl, dr) > hit) return null
-        return idx to (dl < dr)
+        val x0 = state.xOfMs(b.startMs.toFloat())
+        val x1 = state.xOfMs(b.endMs.toFloat())
+        // 블록 안쪽으로는 폭의 1/4 까지만 핸들로 본다. 예전에는 양쪽 28dp 씩이라 56dp 보다 좁은 블록은
+        // 전체가 핸들 영역이 되어 옮기거나 다시 탭할 수 없었다. 블록 바깥쪽은 그대로 넉넉하게 잡는다.
+        val inner = min(hit, (x1 - x0) / 4f)
+        val onLeft = x >= x0 - hit && x <= x0 + inner
+        val onRight = x >= x1 - inner && x <= x1 + hit
+        return when {
+            onLeft && onRight -> idx to (abs(x - x0) < abs(x - x1))
+            onLeft -> idx to true
+            onRight -> idx to false
+            else -> null
+        }
     }
 
     fun snapMs(ms: Long): Long {
