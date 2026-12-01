@@ -54,7 +54,7 @@ class EfxFolderMirror(private val context: Context) {
     }
 
     /** 이 곡의 사본을 현재 이름/공연에 맞는 위치에 만든다 (이미 있으면 덮어쓴다) */
-    fun sync(projectId: String) = syncOne(projectId, null, null, null)
+    fun sync(projectId: String, metas: List<EfxProjectMetadata>? = null) = syncOne(projectId, null, metas, null)
 
     private fun syncOne(
         projectId: String,

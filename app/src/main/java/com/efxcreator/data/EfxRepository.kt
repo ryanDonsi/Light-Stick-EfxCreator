@@ -140,12 +140,7 @@ class EfxRepository(private val context: Context) {
      */
     private fun saveProjectsMetadata(metadata: List<EfxProjectMetadata>) {
         try {
-            val json = gson.toJson(metadata)
-            // 지금 파일이 정상이면 직전 저장본으로 남겨 둔다
-            if (metadataFile.exists() && runCatching { parseProjectsMetadata(metadataFile) }.isSuccess) {
-                metadataFile.copyTo(metadataBackupFile, overwrite = true)
-            }
-            metadataFile.writeTextAtomically(json)
+            metadataFile.writeTextAtomically(gson.toJson(metadata))
             Log.d(TAG, "Saved ${metadata.size} projects to ${metadataFile.absolutePath}")
         } catch (e: Exception) {
             Log.e(TAG, "Error saving metadata", e)
@@ -157,7 +152,7 @@ class EfxRepository(private val context: Context) {
      * 단일 프로젝트 메타데이터 추가/업데이트
      */
     fun saveProjectMetadata(metadata: EfxProjectMetadata) {
-        updateProjectsMetadata { projects ->
+        val saved = updateProjectsMetadata { projects ->
             val index = projects.indexOfFirst { it.id == metadata.id }
             if (index >= 0) {
                 projects[index] = metadata
@@ -168,15 +163,21 @@ class EfxRepository(private val context: Context) {
             }
         }
 
-        // 이름이 바뀌었거나 새로 만든 곡이면 폴더 사본의 이름/위치도 맞춘다
-        EfxFolderMirror(context).sync(metadata.id)
+        // 이름이 바뀌었거나 새로 만든 곡이면 폴더 사본의 이름/위치도 맞춘다 (방금 저장한 목록을 넘겨 다시 읽지 않는다)
+        EfxFolderMirror(context).sync(metadata.id, saved)
     }
 
     /** 메타데이터 목록을 잠금 안에서 읽고 [change] 로 고친 뒤 저장한다 (동시 저장이 서로의 변경을 덮어쓰지 않게) */
-    private fun updateProjectsMetadata(change: (MutableList<EfxProjectMetadata>) -> Unit) = synchronized(metadataLock) {
-        val projects = loadProjectsMetadata().toMutableList()
+    private fun updateProjectsMetadata(
+        change: (MutableList<EfxProjectMetadata>) -> Unit
+    ): List<EfxProjectMetadata> = synchronized(metadataLock) {
+        // 지금 파일을 한 번만 읽는다. 정상이면 그 내용을 직전 저장본(.bak)으로 남기고, 깨졌으면 복구 경로로 읽는다.
+        val current = if (metadataFile.exists()) runCatching { parseProjectsMetadata(metadataFile) }.getOrNull() else null
+        val projects = (current ?: loadProjectsMetadata()).toMutableList()
         change(projects)
+        if (current != null) metadataFile.copyTo(metadataBackupFile, overwrite = true)
         saveProjectsMetadata(projects)
+        projects
     }
 
     /**
@@ -240,98 +241,21 @@ class EfxRepository(private val context: Context) {
     }
 
     /**
-     * EFX 파일 저장 (SDK 사용)
+     * EFX 파일 저장 (SDK 사용). 실패하면 예외를 던진다.
+     * header.entryCount 가 실제 엔트리 수와 다르면 맞춰서 저장한다.
      */
-    /**
-     * EFX 파일 저장 (SDK 사용) - 디버깅 강화
-     */
-    /** 실패하면 예외를 던진다 */
     fun saveEfx(projectId: String, efx: Efx) {
         try {
             val efxFile = getEfxFile(projectId)
-
-            // ✅ 디버깅: 저장 전 상태 확인
-            Log.d(TAG, "═══════════════════════════════════════")
-            Log.d(TAG, "🔍 Saving EFX file...")
-            Log.d(TAG, "   ├─ Project ID: $projectId")
-            Log.d(TAG, "   ├─ File path: ${efxFile.absolutePath}")
-            Log.d(TAG, "   ├─ Directory exists: ${efxFile.parentFile?.exists()}")
-            Log.d(TAG, "   ├─ Directory writable: ${efxFile.parentFile?.canWrite()}")
-            Log.d(TAG, "   └─ File exists (before): ${efxFile.exists()}")
-
-            // ✅ 디버깅: Efx 객체 상태 확인
-            Log.d(TAG, "🔍 EFX Object State:")
-            Log.d(TAG, "   ├─ Header:")
-            Log.d(TAG, "   │   ├─ magic: ${efx.header.magic}")
-            Log.d(TAG, "   │   ├─ version: 0x${efx.header.version.toString(16).uppercase()}")
-            Log.d(TAG, "   │   ├─ musicId: 0x${efx.header.musicId.toUInt().toString(16).uppercase().padStart(8, '0')}")
-            Log.d(TAG, "   │   └─ entryCount: ${efx.header.entryCount}")
-            Log.d(TAG, "   └─ Body:")
-            Log.d(TAG, "       └─ entries.size: ${efx.body.entries.size}")
-
-            // ✅ 디버깅: 각 엔트리 확인
-            efx.body.entries.take(3).forEachIndexed { index, entry ->
-                Log.d(TAG, "       [$index] ts=${entry.timestampMs}ms, effectType=${entry.payload.effectType}")
-            }
-            if (efx.body.entries.size > 3) {
-                Log.d(TAG, "       ... and ${efx.body.entries.size - 3} more entries")
-            }
-
-            // ✅ entryCount와 실제 entries 개수 불일치 체크
-            if (efx.header.entryCount != efx.body.entries.size) {
-                Log.e(TAG, "❌ WARNING: entryCount mismatch!")
-                Log.e(TAG, "   header.entryCount = ${efx.header.entryCount}")
-                Log.e(TAG, "   body.entries.size = ${efx.body.entries.size}")
-
-                // 수정: header를 실제 entries 개수로 업데이트
-                val correctedHeader = efx.header.copy(entryCount = efx.body.entries.size)
-                val correctedEfx = Efx(correctedHeader, efx.body)
-
-                Log.d(TAG, "✅ Corrected header.entryCount to ${correctedHeader.entryCount}")
-
-                // 수정된 Efx 사용
-                efxFile.writeBytesAtomically(correctedEfx.toByteArray())
-            } else {
-                // 정상적으로 저장
-                efxFile.writeBytesAtomically(efx.toByteArray())
-            }
-
-            // ✅ 디버깅: 저장 후 파일 확인
-            Log.d(TAG, "🔍 After write():")
-            Log.d(TAG, "   ├─ File exists: ${efxFile.exists()}")
-            Log.d(TAG, "   ├─ File size: ${efxFile.length()} bytes")
-            Log.d(TAG, "   └─ File readable: ${efxFile.canRead()}")
-
-            // ✅ 0바이트 파일 에러 체크
-            if (efxFile.exists() && efxFile.length() == 0L) {
-                Log.e(TAG, "❌ ERROR: EFX file is 0 bytes!")
-                Log.e(TAG, "   Attempting to read back the file...")
-
-                try {
-                    val readBack = Efx.read(efxFile)
-                    Log.e(TAG, "   Read back succeeded (unexpected)")
-                } catch (e: Exception) {
-                    Log.e(TAG, "   Read back failed: ${e.message}")
-                }
-            } else if (efxFile.exists()) {
-                Log.d(TAG, "✅ EFX file saved successfully: ${efxFile.length()} bytes")
-
-                // ✅ 검증: 파일을 다시 읽어서 확인
-                try {
-                    val verification = Efx.read(efxFile)
-                    Log.d(TAG, "✅ Verification: Read back ${verification.body.entries.size} entries")
-                } catch (e: Exception) {
-                    Log.e(TAG, "❌ Verification failed: ${e.message}")
-                }
-            } else {
-                Log.e(TAG, "❌ ERROR: EFX file was not created!")
-            }
-
-            Log.d(TAG, "═══════════════════════════════════════")
+            val toWrite = if (efx.header.entryCount != efx.body.entries.size) {
+                Log.w(TAG, "entryCount mismatch: header=${efx.header.entryCount}, entries=${efx.body.entries.size} → corrected")
+                Efx(efx.header.copy(entryCount = efx.body.entries.size), efx.body)
+            } else efx
+            efxFile.writeBytesAtomically(toWrite.toByteArray())
+            Log.d(TAG, "Saved EFX $projectId: ${toWrite.body.entries.size} entries, ${efxFile.length()} bytes")
 
             // 저장소 폴더 아래 공연명/곡명.efx 사본도 맞춰 둔다
             EfxFolderMirror(context).sync(projectId)
-
         } catch (e: Exception) {
             // 예전에는 여기서 삼켜서 저장에 실패해도 화면에 "저장했습니다"가 떴다
             Log.e(TAG, "❌ Error saving EFX file for $projectId", e)
