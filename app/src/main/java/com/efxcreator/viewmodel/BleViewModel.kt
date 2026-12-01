@@ -529,13 +529,15 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
     // ── 단발 이펙트 effectIndex ──────────────────────────────
 
     /**
-     * 응원봉은 직전과 20바이트가 같은 프레임을 무시한다. 단발 전송(FIND, 색 미리보기, 패턴 테스트, Seek/재개 재전송)은
-     * SDK 가 payload 를 그대로 보내므로, 보낼 때마다 effectIndex 를 1..255 로 바꿔 같은 이펙트도 다시 시작되게 한다.
+     * 응원봉은 직전과 20바이트가 같은 프레임을 무시한다. SDK 는 단발 전송(FIND, 색 미리보기, 패턴 테스트, Seek/재개 재전송)과
+     * 타임라인 프레임 모두 effectIndex 를 그대로 보내므로(bypass), 앱이 보낼 때마다 1..255 로 바꿔 같은 이펙트도 다시 시작되게 한다.
+     * 타임라인 프레임도 [loadTimeline] 에서 같은 순번을 쓴다.
      */
     private val effectIndexCounter = AtomicInteger(0)
 
-    private fun LSEffectPayload.withNextEffectIndex(): LSEffectPayload =
-        copy(effectIndex = effectIndexCounter.updateAndGet { (it % 255) + 1 })
+    private fun nextEffectIndex(): Int = effectIndexCounter.updateAndGet { (it % 255) + 1 }
+
+    private fun LSEffectPayload.withNextEffectIndex(): LSEffectPayload = copy(effectIndex = nextEffectIndex())
 
     // ── 기기 관리: FIND / 그룹 배정 ──────────────────────────────
 
@@ -726,8 +728,9 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadTimeline(frames: List<Pair<Long, ByteArray>>) {
         val device = connectedOrNull() ?: return
-        loadedFrames = frames
-        val ok = device.playTimeline(frames)
+        val stamped = com.efxcreator.model.EfxDurations.stampEffectIndex(frames) { nextEffectIndex() }
+        loadedFrames = stamped
+        val ok = device.playTimeline(stamped)
         timelinePaused = false
         Log.d(TAG, "loadTimeline: frames=${frames.size} ok=$ok")
     }

@@ -49,6 +49,16 @@ class EfxTimelineLogicTest {
     }
 
     @Test
+    fun stampEffectIndexGivesIdenticalFramesDifferentIndices() {
+        // 같은 이펙트가 연속돼도 20바이트가 달라야 응원봉이 버리지 않는다
+        val list = listOf(entry(0, 1), entry(1_000, 1), entry(2_000, 1))
+        var n = 253
+        val stamped = EfxDurations.stampEffectIndex(EfxDurations.timelineFrames(list)) { n = (n % 255) + 1; n }
+        assertEquals(listOf(254, 255, 1), stamped.map { LSEffectPayload.fromByteArray(it.second).effectIndex })
+        assertEquals(list.map { it.timestampMs }, stamped.map { it.first })
+    }
+
+    @Test
     fun movingThirdToFrontReordersWithoutGaps() {
         // 1/2/3/4 에서 3 을 맨 앞으로 옮기면 3/1/2/4 로 빈틈 없이 이어진다 (EfxMoves 설명의 예)
         val list = listOf(entry(0, 1), entry(1_000, 2), entry(2_000, 3), entry(3_000, 4))

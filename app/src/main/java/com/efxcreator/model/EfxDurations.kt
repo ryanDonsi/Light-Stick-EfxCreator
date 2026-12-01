@@ -26,9 +26,9 @@ object EfxDurations {
 
     /**
      * 실기기 타임라인(`playTimeline`)으로 보낼 프레임 목록.
-     * SDK 타임라인 전송은 effectIndex 를 프레임마다 SDK 가 관리하는 값으로 바꾸고, duration 은 여기서 정한 값을 그대로 보낸다
-     * (Light-Stick-SDK B13 이후. 그 전 AAR 은 duration 을 0 으로 지웠다).
-     * - effectIndex: 파일에 저장된 이펙트별 순번 그대로 (SDK 가 프레임마다 새 값으로 바꿈)
+     * SDK 는 타임라인 프레임의 effectIndex·duration 을 바꾸지 않고 그대로 보낸다(bypass). 앱이 둘 다 정한다
+     * (그 전 AAR 은 effectIndex 를 세션 고정값으로 덮어쓰고 duration 을 0 으로 지웠다).
+     * - effectIndex: 여기서는 파일 값 그대로 두고, 실제 전송 직전 [stampEffectIndex] 로 프레임마다 새 값을 매긴다
      * - duration: 다음 이펙트가 시작될 때까지(또는 그 이후까지) 이어지는 값은 0(다음 명령까지 유지)으로 보낸다.
      *   전송 지연으로 다음 프레임이 조금 늦게 도착해도 그 사이 LED 가 꺼지지 않게 하기 위해서다 (규격 §4.4 권장).
      *   다음 이펙트보다 일찍 끝나도록 일부러 짧게 지정한 값은 그대로 보내 그만큼 꺼지게 한다.
@@ -40,6 +40,15 @@ object EfxDurations {
             val sendDuration = if (d > 0 && next != null && e.timestampMs + ticksToMs(d) >= next) 0 else d
             val payload = if (sendDuration == d) e.payload else e.payload.copy(duration = sendDuration)
             e.timestampMs to payload.toByteArray()
+        }
+
+    /**
+     * 프레임마다 [next] 가 주는 effectIndex 를 매긴다. 응원봉·중계기는 직전과 20바이트가 같은 프레임을 버리므로
+     * 연속된 같은 이펙트도 값이 달라야 한다. 단발 전송과 같은 순번을 쓰면 재로드 첫 프레임도 직전 전송과 겹치지 않는다.
+     */
+    fun stampEffectIndex(frames: List<Pair<Long, ByteArray>>, next: () -> Int): List<Pair<Long, ByteArray>> =
+        frames.map { (t, bytes) ->
+            t to LSEffectPayload.fromByteArray(bytes).copy(effectIndex = next()).toByteArray()
         }
 
     /** ms → 10ms 단위(올림, 1~65535) */
