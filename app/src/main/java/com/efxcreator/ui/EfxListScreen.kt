@@ -826,11 +826,7 @@ fun EfxProjectCard(
                 SongArt(musicUriString = project.musicUriString, size = 64.dp) {
                     // 재생 중이면 현재 이펙트 이름과 LED 색을 앨범 아트 위에 실시간으로 보여 준다 (Light-Stick-Music 과 같은 배지)
                     if (preview != null && preview.activeId == project.id && preview.player.isPlaying) {
-                        EffectOverlayBadge(
-                            entries = preview.entries,
-                            positionMs = preview.player.positionMs,
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp)
-                        )
+                        LiveEffectBadge(preview, Modifier.align(Alignment.BottomEnd).padding(2.dp))
                     }
                 }
                 Spacer(Modifier.width(16.dp))
@@ -875,10 +871,10 @@ fun EfxProjectCard(
             if (preview != null) {
                 val active = preview.activeId == project.id
                 val total = if (active && preview.player.durationMs > 0) preview.player.durationMs else (knownDurationMs ?: 0L)
-                PlayerSeekBar(
-                    currentPosition = if (active) preview.player.positionMs else 0L,
+                CardSeekBar(
+                    preview = preview,
+                    active = active,
                     duration = total,
-                    onSeekTo = { if (active) preview.seekTo(it) },
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = 108.dp)
@@ -1079,4 +1075,21 @@ private fun BulkDeleteButtons(
             )
         ) { Text(Loc.str(R.string.bulk_delete_selected, checkedCount)) }
     }
+}
+
+/** 재생 중인 곡 카드의 이펙트 배지. 재생 위치를 여기서 읽어 카드 전체가 아니라 배지만 다시 그려진다 */
+@Composable
+private fun LiveEffectBadge(preview: SongPreviewState, modifier: Modifier = Modifier) {
+    EffectOverlayBadge(entries = preview.entries, positionMs = preview.player.positionMs, modifier = modifier)
+}
+
+/** 곡 카드의 재생 바. 재생 위치를 여기서 읽어 이 바만 다시 그려진다 */
+@Composable
+private fun CardSeekBar(preview: SongPreviewState, active: Boolean, duration: Long, modifier: Modifier = Modifier) {
+    PlayerSeekBar(
+        currentPosition = if (active) preview.player.positionMs else 0L,
+        duration = duration,
+        onSeekTo = { if (active) preview.seekTo(it) },
+        modifier = modifier
+    )
 }
