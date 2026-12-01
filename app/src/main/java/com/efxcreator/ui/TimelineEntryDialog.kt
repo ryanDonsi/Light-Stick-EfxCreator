@@ -219,7 +219,8 @@ fun TimelineEntryDialog(
     fun ticksOfBeats(b: Double): Int {
         if (b <= 0.0 || !beatsAvailable) return 0
         val ms = BeatGrid.msForBeats(beatTimesMs, effectiveTs.toDouble(), b)
-        return ((ms + 5) / 10).toInt().coerceIn(1, EfxDurations.MAX_TICKS)
+        // 올림: 반올림하면 다음 이펙트까지 꽉 채운 박자가 최대 5ms 짧아져 0(다음까지 유지)으로 정리되지 않는다
+        return EfxDurations.msToTicks(ms)
     }
     val focusManager = LocalFocusManager.current
     fun setStart(ts: Long) {
