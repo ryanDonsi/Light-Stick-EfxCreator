@@ -1,6 +1,8 @@
 # Built application files
 *.apk
 *.aar
+# SDK AAR 은 저장소에 함께 둔다 (어떤 SDK 빌드로 만든 앱인지 저장소만 보고 알 수 있게)
+!app/libs/*.aar
 *.ap_
 *.aab
 
