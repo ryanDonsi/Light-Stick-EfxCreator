@@ -33,6 +33,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import com.lightstick.device.ConnectionState
 import kotlinx.coroutines.launch
 import com.efxcreator.EfxCreatorApplication
 import com.efxcreator.R
@@ -116,6 +120,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
 
     private var scanJob: Job? = null
     private var monitorJob: Job? = null
+    private var connectJob: Job? = null
     private var autoConnectJob: Job? = null
 
     companion object {
@@ -126,6 +131,10 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         /** SDK 가 프레임 위치를 다시 계산하는 기준(앞으로 10초 초과)을 넘기는 값 */
         private const val FORCE_RESYNC_OFFSET_MS = 11_000L
         private const val AUTO_CONNECT_TIMEOUT_MS = 15_000L
+        /** 사용자가 고른 기기에 연결을 기다리는 최대 시간. 넘으면 시도를 접고 알린다 */
+        private const val CONNECT_TIMEOUT_MS = 15_000L
+        /** 연결 상태 이벤트를 놓쳤을 때를 대비한 보조 확인 주기 (배터리 읽기와 같이 한다) */
+        private const val MONITOR_FALLBACK_MS = 30_000L
         /** 연결을 끊기 전에 SHOW_EXIT 가 나갈 시간 */
         private const val SHOW_EXIT_DISCONNECT_DELAY_MS = 300L
 
@@ -291,19 +300,27 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         stopScan()
+        connectJob?.cancel()
         _connectingMac.value = device.mac
-        device.connect(
-            onConnected = {
-                _connectingMac.value = null
-                _connected.value = device
-                startMonitoring(device)
-                _message.value = Loc.str(R.string.ble_view_model_4, device.name ?: device.mac)
-            },
-            onFailed = { e ->
-                _connectingMac.value = null
-                _message.value = Loc.str(R.string.ble_view_model_5, e.message)
+        connectJob = viewModelScope.launch {
+            val result = CompletableDeferred<Throwable?>()
+            device.connect(
+                onConnected = { result.complete(null) },
+                onFailed = { e -> result.complete(e) }
+            )
+            // SDK 가 연결도 실패도 알리지 않으면(기기가 꺼짐 등) "연결 중" 이 끝나지 않았다: 시간 제한을 둔다
+            val outcome = withTimeoutOrNull(CONNECT_TIMEOUT_MS) { result.await() }
+                ?: java.util.concurrent.TimeoutException("${CONNECT_TIMEOUT_MS / 1000}s")
+            if (_connectingMac.value == device.mac) _connectingMac.value = null
+            if (outcome != null) {
+                if (outcome is java.util.concurrent.TimeoutException) runCatching { device.disconnect() }
+                _message.value = Loc.str(R.string.ble_view_model_5, outcome.message)
+                return@launch
             }
-        )
+            _connected.value = device
+            startMonitoring(device)
+            _message.value = Loc.str(R.string.ble_view_model_4, device.name ?: device.mac)
+        }
     }
 
     fun disconnect() {
@@ -385,7 +402,10 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
 
     // ── 기기 정보 / 배터리 / 연결 상태 감시 ───────────────────────
 
-    /** 연결 직후 정보를 읽고, 이후 5초마다 연결을 확인하며 30초마다 배터리를 다시 읽는다 */
+    /**
+     * 연결 직후 정보를 읽고, SDK 의 연결 상태 이벤트로 끊김을 바로 알아챈다.
+     * 이벤트를 놓친 경우를 대비해 30초마다 연결을 한 번 더 확인하고 배터리도 다시 읽는다.
+     */
     private fun startMonitoring(device: Device) {
         monitorJob?.cancel()
         _broadcasting.value = true
@@ -394,18 +414,27 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
             refreshInfo()
             readMode(device)
             readBattery(device)
-            var elapsed = 0L
+            fun lost() {
+                if (_connected.value?.mac == device.mac) {
+                    _message.value = Loc.str(R.string.ble_view_model_6, device.name ?: device.mac)
+                    clearConnectionState()
+                }
+            }
+            launch {
+                LSBluetooth.observeConnectionStates()
+                    .mapNotNull { it[device.mac] }
+                    // 지난 연결의 '끊김' 상태가 남아 있을 수 있으니 연결(중) 상태를 본 뒤의 끊김만 센다
+                    .dropWhile { it is ConnectionState.Disconnected }
+                    .first { it is ConnectionState.Disconnected }
+                lost()
+            }
             while (true) {
-                delay(5_000L)
-                elapsed += 5_000L
+                delay(MONITOR_FALLBACK_MS)
                 if (!hasPermissions() || !device.isConnected()) {
-                    if (_connected.value?.mac == device.mac) {
-                        _message.value = Loc.str(R.string.ble_view_model_6, device.name ?: device.mac)
-                        clearConnectionState()
-                    }
+                    lost()
                     break
                 }
-                if (elapsed % 30_000L == 0L) readBattery(device)
+                readBattery(device)
             }
         }
     }
