@@ -521,11 +521,12 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
      * 놓은 경계에 끼워 넣어지며 그 뒤의 기존 이펙트는 옮긴 이펙트 길이만큼 밀려 이어진다.
      * 옮긴 이펙트는 자기 duration 을 유지하고 다른 이펙트는 쪼개지 않는다. 계산은 드래그 미리보기와 같은 [EfxMoves] 를 쓴다.
      * 0ms 아래로는 내려가지 않으며, 실행 취소 한 번으로 되돌린다.
+     * [songEndMs] 는 타임라인 미리보기가 쓴 곡 길이와 같아야 미리보기와 결과가 일치한다 (화면이 넘긴다).
      * @return 옮겨진 이펙트들의 새 시각 (선택 표시를 유지하는 데 쓴다)
      */
-    fun moveTimelineEntries(indices: Collection<Int>, deltaMs: Long): Set<Long> {
+    fun moveTimelineEntries(indices: Collection<Int>, deltaMs: Long, songEndMs: Long? = _analysis.value?.durationMs): Set<Long> {
         val current = _efx.value ?: return emptySet()
-        val result = EfxMoves.move(current.body.entries, indices, deltaMs, _analysis.value?.durationMs)
+        val result = EfxMoves.move(current.body.entries, indices, deltaMs, songEndMs)
             ?: return emptySet()
         _editingEntry.value = null
         // 이동은 저장된 duration 을 그대로 둔다 (다음 이펙트를 넘지 않게 줄이는 것만 한다)
@@ -537,9 +538,9 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
      * 선택한 이펙트의 왼쪽([left]) 또는 오른쪽 끝을 [edgeMs] 로 옮겨 길이를 바꾼다 (겹친 이펙트는 덮어씀).
      * 바뀐 이펙트의 새 시작 시각을 돌려준다 (선택을 이어 가는 데 쓴다). 바뀐 것이 없으면 null.
      */
-    fun resizeTimelineEntry(index: Int, left: Boolean, edgeMs: Long): Long? {
+    fun resizeTimelineEntry(index: Int, left: Boolean, edgeMs: Long, songEndMs: Long? = _analysis.value?.durationMs): Long? {
         val current = _efx.value ?: return null
-        val r = EfxResize.resize(current.body.entries, index, left, edgeMs, _analysis.value?.durationMs) ?: return null
+        val r = EfxResize.resize(current.body.entries, index, left, edgeMs, songEndMs) ?: return null
         _editingEntry.value = null
         commitDraft(r.entries, keepDurations = true)
         return r.startMs
