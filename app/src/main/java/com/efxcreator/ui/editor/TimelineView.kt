@@ -22,6 +22,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -293,6 +297,48 @@ private class DragHolder {
  * 제스처: 위쪽(눈금/섹션/파형) 탭·드래그 = 재생 위치 이동, 이펙트 레인의 블록 탭 = 선택,
  * 블록 드래그 = 시간 이동(스냅), 레인의 빈 곳 드래그 = 좌우 스크롤, 두 손가락 핀치 = 줌.
  */
+/**
+ * 화면에 보이는 범위의 파형을 Path 하나로 만들어 둔다. 보이는 범위·확대·파형이 그대로면 다시 만들지 않는다.
+ * 바탕 레이어는 이 Path 를 "재생 전" 색으로, 플레이헤드 레이어는 재생한 부분만 잘라 "재생됨" 색으로 그린다.
+ */
+private class WavePathCache {
+    private var keyWave: List<Float>? = null
+    private var key: List<Float> = emptyList()
+    private var path: Path? = null
+
+    fun update(wf: List<Float>?, hopMs: Float, startMs: Float, pxPerMs: Float, w: Float, waveMid: Float, waveH: Float): Path? {
+        // 파형 목록은 내용 비교가 비싸므로 같은 객체인지만 본다
+        val k = listOf(hopMs, startMs, pxPerMs, w, waveMid, waveH)
+        if (wf === keyWave && k == key) return path
+        keyWave = wf
+        key = k
+        if (wf.isNullOrEmpty()) { path = null; return null }
+        val p = Path()
+        var px = 0f
+        while (px < w) {
+            val ms = startMs + px / pxPerMs
+            if (ms >= 0f) {
+                val i0 = (ms / hopMs).toInt()
+                val i1 = ((ms + 2f / pxPerMs) / hopMs).toInt()
+                var amp = 0f
+                var i = i0
+                while (i <= i1 && i < wf.size && i <= i0 + 64) {
+                    if (wf[i] > amp) amp = wf[i]
+                    i++
+                }
+                if (i0 < wf.size) {
+                    val h = amp.coerceIn(0f, 1f).pow(0.6f) * waveH * 0.46f
+                    p.moveTo(px, waveMid - h)
+                    p.lineTo(px, waveMid + h)
+                }
+            }
+            px += 2f
+        }
+        path = p
+        return p
+    }
+}
+
 @Composable
 fun TimelineView(
     state: TimelineState,
@@ -332,6 +378,7 @@ fun TimelineView(
     }
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
+    val waveCache = remember { WavePathCache() }
 
     // 색은 Material 컬러 롤에서 가져온다 (구간 색은 데이터 구분용이라 SectionColors 유지)
     val cs = MaterialTheme.colorScheme
@@ -710,12 +757,55 @@ fun TimelineView(
                     }
                 )
             }
+            // 재생 위치에 따라 바뀌는 것(플레이헤드, 재생한 파형 색)만 따로 그린다. 아래 graphicsLayer 덕분에
+            // 재생 중 매 프레임 이 부분만 다시 그리고, 블록·파형·비트가 담긴 바탕 레이어는 그대로 재사용한다.
+            .drawWithContent {
+                drawContent()
+                val w = size.width
+                val position = positionProvider()
+                val waveMid = waveTop + waveH / 2f
+                val wf = analysis?.waveform
+                if (analysis != null && !wf.isNullOrEmpty()) {
+                    val playedX = ((position - state.viewStartMs) * state.pxPerMs).coerceIn(0f, w)
+                    if (playedX > 0f) {
+                        val path = waveCache.update(
+                            wf, analysis.waveformHopMs.toFloat(), state.viewStartMs, state.pxPerMs, w, waveMid, waveH
+                        )
+                        if (path != null) clipRect(right = playedX + 1f) { drawPath(path, wavePlayed, style = Stroke(width = 2f)) }
+                    }
+                }
+
+                // ── 플레이헤드 ────────────────────────────────────────
+                val px = (position - state.viewStartMs) * state.pxPerMs
+                if (px in 0f..w) {
+                    drawLine(playheadColor, Offset(px, 0f), Offset(px, laneTop + laneH), strokeWidth = 2f)
+                    drawCircle(playheadColor, radius = 6f, center = Offset(px, 6f))
+
+                    // 선택한(재생) 위치의 시각을 세로선 옆 박스로 보여 준다. 예: 0:09.7
+                    val label = textMeasurer.measure(
+                        TimelineMath.formatTime(position, withTenths = true),
+                        TextStyle(fontSize = 11.sp, color = cs.onTertiary)
+                    )
+                    val padX = 6f
+                    val padY = 3f
+                    val boxW = label.size.width + padX * 2
+                    val boxH = label.size.height + padY * 2
+                    // 기본은 선 오른쪽, 화면 오른쪽 끝에 닿으면 왼쪽에 둔다
+                    val boxX = if (px + 6f + boxW <= w) px + 6f else px - 6f - boxW
+                    val boxY = rulerH + 4f
+                    drawRoundRect(
+                        playheadColor, Offset(boxX, boxY), Size(boxW, boxH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
+                    )
+                    drawText(label, topLeft = Offset(boxX + padX, boxY + padY))
+                }
+            }
+            .graphicsLayer {}
     ) {
         val w = size.width
         val startMs = state.viewStartMs
         val pxPerMs = state.pxPerMs
         val endMs = startMs + w / pxPerMs
-        val position = positionProvider()
 
         fun xOf(ms: Float) = (ms - startMs) * pxPerMs
 
@@ -790,29 +880,9 @@ fun TimelineView(
         val waveMid = waveTop + waveH / 2f
         val wf = analysis?.waveform
         if (analysis != null && !wf.isNullOrEmpty()) {
-            val hop = analysis.waveformHopMs.toFloat()
-            var px = 0f
-            while (px < w) {
-                val ms = startMs + px / pxPerMs
-                if (ms >= 0f) {
-                    val i0 = (ms / hop).toInt()
-                    val i1 = ((ms + 2f / pxPerMs) / hop).toInt()
-                    var amp = 0f
-                    var i = i0
-                    while (i <= i1 && i < wf.size && i <= i0 + 64) {
-                        if (wf[i] > amp) amp = wf[i]
-                        i++
-                    }
-                    if (i0 < wf.size) {
-                        val h = amp.coerceIn(0f, 1f).pow(0.6f) * waveH * 0.46f
-                        drawLine(
-                            if (ms <= position) wavePlayed else waveUnplayed,
-                            Offset(px, waveMid - h), Offset(px, waveMid + h), strokeWidth = 2f
-                        )
-                    }
-                }
-                px += 2f
-            }
+            // 재생한 부분의 색은 플레이헤드 레이어가 덧칠한다 (여기서 재생 위치를 읽으면 매 프레임 전체를 다시 그리게 된다)
+            waveCache.update(wf, analysis.waveformHopMs.toFloat(), startMs, pxPerMs, w, waveMid, waveH)
+                ?.let { drawPath(it, waveUnplayed, style = Stroke(width = 2f)) }
         } else {
             drawLabel(
                 textMeasurer, emptyHint, 16f, waveMid - 8f,
@@ -945,29 +1015,5 @@ fun TimelineView(
             )
         }
 
-        // ── 플레이헤드 ────────────────────────────────────────
-        val px = xOf(position.toFloat())
-        if (px in 0f..w) {
-            drawLine(playheadColor, Offset(px, 0f), Offset(px, laneTop + laneH), strokeWidth = 2f)
-            drawCircle(playheadColor, radius = 6f, center = Offset(px, 6f))
-
-            // 선택한(재생) 위치의 시각을 세로선 옆 박스로 보여 준다. 예: 0:09.7
-            val label = textMeasurer.measure(
-                TimelineMath.formatTime(position, withTenths = true),
-                TextStyle(fontSize = 11.sp, color = cs.onTertiary)
-            )
-            val padX = 6f
-            val padY = 3f
-            val boxW = label.size.width + padX * 2
-            val boxH = label.size.height + padY * 2
-            // 기본은 선 오른쪽, 화면 오른쪽 끝에 닿으면 왼쪽에 둔다
-            val boxX = if (px + 6f + boxW <= w) px + 6f else px - 6f - boxW
-            val boxY = rulerH + 4f
-            drawRoundRect(
-                playheadColor, Offset(boxX, boxY), Size(boxW, boxH),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
-            )
-            drawText(label, topLeft = Offset(boxX + padX, boxY + padY))
-        }
     }
 }
