@@ -632,8 +632,8 @@ fun EfxListScreen(
                                     onShare = { projectId, projectName ->
                                         viewModel.prepareExportFile(projectId, projectName)
                                     },
-                                    onFileSaved = { sourceFile, destinationUri ->
-                                        viewModel.saveExportedFile(sourceFile, destinationUri)
+                                    onFileSaved = { sourceFile, destinationUri, onResult ->
+                                        viewModel.saveExportedFile(sourceFile, destinationUri, onResult)
                                     },
                                     onDelete = {
                                         viewModel.deleteProject(project.id)
@@ -768,7 +768,8 @@ fun EfxProjectCard(
     onEdit: () -> Unit,
     onSave: (String, String) -> File,
     onShare: (String, String) -> File,
-    onFileSaved: (File, android.net.Uri) -> Unit,
+    /** 내보낼 파일을 고른 위치에 복사한다. 끝나면 오류 메시지(성공이면 null)로 콜백을 부른다 */
+    onFileSaved: (File, android.net.Uri, (String?) -> Unit) -> Unit,
     onDelete: () -> Unit,
     onMove: (() -> Unit)? = null,
     selectionMode: Boolean = false,
@@ -787,12 +788,13 @@ fun EfxProjectCard(
     ) { uri ->
         uri?.let {
             tempFileToSave?.let { sourceFile ->
-                onFileSaved(sourceFile, it)
-                Toast.makeText(
-                    context,
-                    Loc.str(R.string.efx_list_screen_30),
-                    Toast.LENGTH_SHORT
-                ).show()
+                onFileSaved(sourceFile, it) { error ->
+                    Toast.makeText(
+                        context,
+                        if (error == null) Loc.str(R.string.efx_list_screen_30) else Loc.str(R.string.efx_edit_view_model_10, error),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
                 tempFileToSave = null
             }
         }

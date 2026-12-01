@@ -263,18 +263,24 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
      * @param sourceFile 소스 파일
      * @param destinationUri 목적지 URI
      */
-    fun saveExportedFile(sourceFile: File, destinationUri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                context.contentResolver.openOutputStream(destinationUri)?.use { outputStream ->
-                    sourceFile.inputStream().use { inputStream ->
-                        inputStream.copyTo(outputStream)
+    fun saveExportedFile(sourceFile: File, destinationUri: Uri, onResult: (error: String?) -> Unit = {}) {
+        viewModelScope.launch {
+            // 복사가 끝난 뒤에 결과를 알린다 (예전에는 복사 전에 "저장했습니다"가 뜨고 실패는 로그로만 남았다)
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    val out = context.contentResolver.openOutputStream(destinationUri)
+                        ?: throw java.io.IOException("cannot open $destinationUri")
+                    out.use { outputStream ->
+                        sourceFile.inputStream().use { inputStream -> inputStream.copyTo(outputStream) }
                     }
+                    Log.d(TAG, "File saved successfully to: $destinationUri")
+                    null
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error saving file", e)
+                    e.message ?: e.javaClass.simpleName
                 }
-                Log.d(TAG, "File saved successfully to: $destinationUri")
-            } catch (e: Exception) {
-                Log.e(TAG, "Error saving file", e)
             }
+            onResult(error)
         }
     }
 
