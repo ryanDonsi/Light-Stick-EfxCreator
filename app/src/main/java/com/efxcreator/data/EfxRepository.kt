@@ -364,6 +364,34 @@ class EfxRepository(private val context: Context) {
         }
     }
 
+    /** 분석 결과 파일이 바뀌었는지 알아보는 값 (파일 상태만 조회) */
+    fun analysisStamp(projectId: String): Long {
+        val f = getAnalysisFile(projectId)
+        return f.lastModified() * 31 + f.length()
+    }
+
+    /**
+     * 분석 결과에 저장된 곡 길이만 읽는다. 곡 목록 카드용이라 파형·비트 등 큰 배열을 객체로 만들지 않고
+     * 스트리밍으로 맨 위의 durationMs 만 찾는다. 없거나 읽지 못하면 null.
+     */
+    fun loadAnalysisDurationMs(projectId: String): Long? {
+        val file = getAnalysisFile(projectId)
+        if (!file.exists()) return null
+        return try {
+            com.google.gson.stream.JsonReader(file.bufferedReader()).use { r ->
+                r.beginObject()
+                while (r.hasNext()) {
+                    if (r.nextName() == "durationMs") return r.nextLong()
+                    r.skipValue()
+                }
+                null
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error reading analysis duration for $projectId", e)
+            null
+        }
+    }
+
     fun loadAnalysis(projectId: String): com.efxcreator.music.MusicAnalysis? {
         val file = getAnalysisFile(projectId)
         if (!file.exists()) return null

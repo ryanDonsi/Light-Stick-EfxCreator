@@ -279,7 +279,8 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /** 곡 카드에 보이는 정보 (이펙트 개수, 음악 ID) */
-    data class SongInfo(val entryCount: Int, val musicId: Int)
+    /** [durationMs]: 분석 결과에 저장된 곡 길이 (분석 전이면 null) */
+    data class SongInfo(val entryCount: Int, val musicId: Int, val durationMs: Long? = null)
 
     // .efx 를 매번 파싱하지 않도록 파일이 바뀔 때까지 결과를 보관한다 (파일 수정 시각+크기가 같으면 그대로 쓴다)
     private val infoCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, SongInfo>>()
@@ -287,7 +288,7 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
     /** 파일이 바뀌었는지 알아보는 값. 파일 상태만 조회하므로 메인 스레드에서 불러도 가볍다 */
     fun efxStamp(projectId: String): Long {
         val f = repository.getEfxFile(projectId)
-        return f.lastModified() * 31 + f.length()
+        return (f.lastModified() * 31 + f.length()) * 31 + repository.analysisStamp(projectId)
     }
 
     /** 캐시된 값 (없거나 파일이 바뀌었으면 null). 메인 스레드에서 불러도 가볍다 */
@@ -299,7 +300,10 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
         cachedSongInfo(projectId)?.let { return it }
         val stamp = efxStamp(projectId)
         val efx = repository.loadEfx(projectId)
-        val info = SongInfo(efx?.body?.entries?.size ?: 0, efx?.header?.musicId ?: 0)
+        val info = SongInfo(
+            efx?.body?.entries?.size ?: 0, efx?.header?.musicId ?: 0,
+            repository.loadAnalysisDurationMs(projectId)
+        )
         infoCache[projectId] = stamp to info
         return info
     }

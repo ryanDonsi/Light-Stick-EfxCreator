@@ -621,6 +621,7 @@ fun EfxListScreen(
                                     onTogglePlay = { previewScope.launch { preview.toggle(project.id) } },
                                     entryCount = songInfo?.entryCount ?: 0,
                                     musicId = songInfo?.musicId ?: 0,
+                                    knownDurationMs = songInfo?.durationMs,
                                     onEdit = {
                                         preview.handOffTo(project.id)
                                         onNavigateToEdit(project.id)
@@ -762,6 +763,8 @@ fun EfxProjectCard(
     onTogglePlay: () -> Unit = {},
     entryCount: Int,
     musicId: Int,
+    /** 전체 재생 시간 (분석 결과에 저장된 길이). 곡 정보 캐시에서 온다 */
+    knownDurationMs: Long? = null,
     onEdit: () -> Unit,
     onSave: (String, String) -> File,
     onShare: (String, String) -> File,
@@ -777,12 +780,6 @@ fun EfxProjectCard(
     var showMenu by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var tempFileToSave by remember { mutableStateOf<File?>(null) }
-    // 전체 재생 시간 (분석 결과에 저장된 길이)
-    val knownDurationMs by produceState<Long?>(null, project.id) {
-        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { com.efxcreator.data.EfxRepository(context.applicationContext).loadAnalysis(project.id)?.durationMs }.getOrNull()
-        }
-    }
 
     // 파일 저장 위치 선택 런처
     val saveFileLauncher = rememberLauncherForActivityResult(
