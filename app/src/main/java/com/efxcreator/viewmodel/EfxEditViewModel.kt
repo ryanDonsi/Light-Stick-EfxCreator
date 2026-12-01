@@ -114,6 +114,18 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
         _message.value = null
     }
 
+    /** 파일 저장을 IO 스레드에서 하고, 실패하면 화면에 알린다. 성공하면 true */
+    private suspend fun persist(what: String, block: () -> Unit): Boolean = try {
+        withContext(Dispatchers.IO) { block() }
+        true
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "$what failed", e)
+        _message.value = Loc.str(R.string.efx_edit_view_model_10, e.message)
+        false
+    }
+
     fun loadProject(projectId: String) {
         viewModelScope.launch {
             Log.d(TAG, "Loading project: $projectId")
@@ -153,8 +165,7 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
             }
             if (file != null) {
                 val migrated = metadata.copy(musicUriString = Uri.fromFile(file).toString())
-                repository.saveProjectMetadata(migrated)
-                _metadata.value = migrated
+                if (persist("Music migration") { repository.saveProjectMetadata(migrated) }) _metadata.value = migrated
             } else {
                 _message.value = Loc.str(R.string.efx_edit_view_model_2)
             }
@@ -191,7 +202,7 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
                 updatedAt = System.currentTimeMillis()  // ✅ modifiedAt → updatedAt
             )
 
-            repository.saveProjectMetadata(updatedMetadata)
+            if (!persist("Rename") { repository.saveProjectMetadata(updatedMetadata) }) return@launch
             _metadata.value = updatedMetadata
 
             // 제안 이름 초기화
@@ -208,14 +219,14 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
 
             if (uri == null) {
                 // 음악 제거
-                persistMusicId(currentMetadata.id, 0)
+                if (!persistMusicId(currentMetadata.id, 0)) return@launch
 
                 // 메타데이터에서 음악 URI 제거
                 val updatedMetadata = currentMetadata.copy(
                     musicUriString = null,
                     updatedAt = System.currentTimeMillis()
                 )
-                repository.saveProjectMetadata(updatedMetadata)
+                if (!persist("Music removal") { repository.saveProjectMetadata(updatedMetadata) }) return@launch
                 _metadata.value = updatedMetadata
 
                 // 보관된 음악/분석 결과 삭제
@@ -247,14 +258,14 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
                 _analysis.value = null
                 _musicFile.value = file
 
-                persistMusicId(currentMetadata.id, musicId)
+                if (!persistMusicId(currentMetadata.id, musicId)) return@launch
 
                 // 메타데이터에 음악 URI 저장
                 val updatedMetadata = currentMetadata.copy(
                     musicUriString = Uri.fromFile(file).toString(),
                     updatedAt = System.currentTimeMillis()
                 )
-                repository.saveProjectMetadata(updatedMetadata)
+                if (!persist("Music change") { repository.saveProjectMetadata(updatedMetadata) }) return@launch
                 _metadata.value = updatedMetadata
 
                 // 음악 파일명 추출 및 제안
@@ -632,12 +643,13 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
      * 음악 ID 는 프로젝트 설정이라 즉시 저장한다. 디스크(저장본)와 작업본의 헤더만 바꾸고
      * 작업본의 엔트리(미저장 편집)는 건드리지 않는다.
      */
-    private suspend fun persistMusicId(projectId: String, musicId: Int) {
-        val saved = savedEfx ?: return
+    private suspend fun persistMusicId(projectId: String, musicId: Int): Boolean {
+        val saved = savedEfx ?: return true
         val newSaved = Efx(saved.header.copy(musicId = musicId), saved.body)
-        withContext(Dispatchers.IO) { repository.saveEfx(projectId, newSaved) }
+        if (!persist("Music ID") { repository.saveEfx(projectId, newSaved) }) return false
         savedEfx = newSaved
         _efx.value?.let { d -> _efx.value = Efx(d.header.copy(musicId = musicId), d.body) }
+        return true
     }
 
     fun startEditingEntry(index: Int, entry: EfxEntry) {

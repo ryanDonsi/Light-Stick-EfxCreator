@@ -90,10 +90,14 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
 
         // 빈 EFX 생성 및 저장
         val newEfx = repository.createNewEfx()
-        repository.saveEfx(newMetadata.id, newEfx)
-
-        // 메타데이터 저장
-        repository.saveProjectMetadata(newMetadata)
+        try {
+            repository.saveEfx(newMetadata.id, newEfx)
+            // 메타데이터 저장
+            repository.saveProjectMetadata(newMetadata)
+        } catch (e: Exception) {
+            // 편집 화면이 "파일을 찾을 수 없음" 을 알린다
+            Log.e(TAG, "Failed to create project ${newMetadata.id}", e)
+        }
 
         // 즉시 리로드
         loadProjects()
@@ -210,7 +214,8 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
     fun deleteProject(projectId: String) {
         viewModelScope.launch {
             Log.d(TAG, "Deleting project: $projectId")
-            repository.deleteProject(projectId)
+            runCatching { repository.deleteProject(projectId) }
+                .onFailure { Log.e(TAG, "Delete failed: $projectId", it) }
             loadProjects()
         }
     }
@@ -220,7 +225,9 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
         if (projectIds.isEmpty()) return
         viewModelScope.launch {
             Log.d(TAG, "Deleting ${projectIds.size} projects")
-            projectIds.forEach { repository.deleteProject(it) }
+            projectIds.forEach { id ->
+                runCatching { repository.deleteProject(id) }.onFailure { Log.e(TAG, "Delete failed: $id", it) }
+            }
             loadProjects()
         }
     }

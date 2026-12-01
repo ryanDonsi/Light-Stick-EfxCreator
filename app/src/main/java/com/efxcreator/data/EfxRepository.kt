@@ -136,7 +136,7 @@ class EfxRepository(private val context: Context) {
     }
 
     /**
-     * 프로젝트 메타데이터 저장
+     * 프로젝트 메타데이터 저장. 실패하면 예외를 그대로 던진다(호출한 쪽이 사용자에게 알린다).
      */
     private fun saveProjectsMetadata(metadata: List<EfxProjectMetadata>) {
         try {
@@ -149,6 +149,7 @@ class EfxRepository(private val context: Context) {
             Log.d(TAG, "Saved ${metadata.size} projects to ${metadataFile.absolutePath}")
         } catch (e: Exception) {
             Log.e(TAG, "Error saving metadata", e)
+            throw e
         }
     }
 
@@ -244,6 +245,7 @@ class EfxRepository(private val context: Context) {
     /**
      * EFX 파일 저장 (SDK 사용) - 디버깅 강화
      */
+    /** 실패하면 예외를 던진다 */
     fun saveEfx(projectId: String, efx: Efx) {
         try {
             val efxFile = getEfxFile(projectId)
@@ -331,8 +333,9 @@ class EfxRepository(private val context: Context) {
             EfxFolderMirror(context).sync(projectId)
 
         } catch (e: Exception) {
+            // 예전에는 여기서 삼켜서 저장에 실패해도 화면에 "저장했습니다"가 떴다
             Log.e(TAG, "❌ Error saving EFX file for $projectId", e)
-            e.printStackTrace()
+            throw e
         }
     }
 
