@@ -130,10 +130,11 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             Log.d(TAG, "Loading project: $projectId")
 
-            val loadedMetadata = repository.loadProjectMetadata(projectId)
+            val (loadedMetadata, loadedEfx) = withContext(Dispatchers.IO) {
+                repository.loadProjectMetadata(projectId) to repository.loadEfx(projectId)
+            }
             _metadata.value = loadedMetadata
 
-            val loadedEfx = repository.loadEfx(projectId)
             savedEfx = loadedEfx
             _efx.value = loadedEfx
             undoStack.clear()
@@ -230,8 +231,10 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
                 _metadata.value = updatedMetadata
 
                 // 보관된 음악/분석 결과 삭제
-                repository.deleteMusicFiles(currentMetadata.id)
-                repository.deleteAnalysis(currentMetadata.id)
+                withContext(Dispatchers.IO) {
+                    repository.deleteMusicFiles(currentMetadata.id)
+                    repository.deleteAnalysis(currentMetadata.id)
+                }
                 _musicFile.value = null
                 _analysis.value = null
 
@@ -254,7 +257,7 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
                     _message.value = e.message ?: Loc.str(R.string.efx_edit_view_model_4)
                     return@launch
                 }
-                repository.deleteAnalysis(currentMetadata.id)
+                withContext(Dispatchers.IO) { repository.deleteAnalysis(currentMetadata.id) }
                 _analysis.value = null
                 _musicFile.value = file
 

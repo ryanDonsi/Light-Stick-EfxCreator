@@ -227,9 +227,11 @@ fun EfxListScreen(
             dismissButton = {
                 TextButton(onClick = {
                     showCreateDialog = false
-                    val newProjectId = viewModel.createNewProject()
-                    selectedShow?.let { showViewModel.addSong(it.id, newProjectId) }
-                    onNavigateToEdit(newProjectId)
+                    val targetShowId = selectedShow?.id
+                    viewModel.createNewProject { newProjectId ->
+                        targetShowId?.let { showViewModel.addSong(it, newProjectId) }
+                        onNavigateToEdit(newProjectId)
+                    }
                 }) {
                     Text(Loc.str(R.string.efx_list_screen_6))
                 }

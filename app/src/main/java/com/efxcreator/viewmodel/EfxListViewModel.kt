@@ -63,14 +63,12 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
     init {
         Log.d(TAG, "EfxListViewModel initialized")
         loadProjects()
-        // 디버그: 저장된 파일 목록 출력
-        repository.debugListFiles()
     }
 
     fun loadProjects() {
         viewModelScope.launch {
             Log.d(TAG, "Loading projects...")
-            val loadedProjects = repository.loadProjectsMetadata()
+            val loadedProjects = withContext(Dispatchers.IO) { repository.loadProjectsMetadata() }
             _projects.value = loadedProjects
             Log.d(TAG, "Loaded ${loadedProjects.size} projects")
 
@@ -81,29 +79,32 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun createNewProject(): String {
+    /** 빈 곡을 만들어 IO 스레드에서 저장한 뒤, 저장이 끝나면 메인 스레드에서 [onCreated] 를 부른다 */
+    fun createNewProject(onCreated: (projectId: String) -> Unit) {
         val newMetadata = EfxProjectMetadata(
             name = "New EFX ${_projects.value.size + 1}"
         )
 
         Log.d(TAG, "Creating new project: ${newMetadata.name} (${newMetadata.id})")
 
-        // 빈 EFX 생성 및 저장
-        val newEfx = repository.createNewEfx()
-        try {
-            repository.saveEfx(newMetadata.id, newEfx)
-            // 메타데이터 저장
-            repository.saveProjectMetadata(newMetadata)
-        } catch (e: Exception) {
-            // 편집 화면이 "파일을 찾을 수 없음" 을 알린다
-            Log.e(TAG, "Failed to create project ${newMetadata.id}", e)
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    // 빈 EFX 생성 및 저장
+                    repository.saveEfx(newMetadata.id, repository.createNewEfx())
+                    // 메타데이터 저장
+                    repository.saveProjectMetadata(newMetadata)
+                }
+                Log.d(TAG, "Project created successfully")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 편집 화면이 "파일을 찾을 수 없음" 을 알린다
+                Log.e(TAG, "Failed to create project ${newMetadata.id}", e)
+            }
+            loadProjects()
+            onCreated(newMetadata.id)
         }
-
-        // 즉시 리로드
-        loadProjects()
-
-        Log.d(TAG, "Project created successfully")
-        return newMetadata.id
     }
 
     /**
@@ -214,8 +215,10 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
     fun deleteProject(projectId: String) {
         viewModelScope.launch {
             Log.d(TAG, "Deleting project: $projectId")
-            runCatching { repository.deleteProject(projectId) }
-                .onFailure { Log.e(TAG, "Delete failed: $projectId", it) }
+            withContext(Dispatchers.IO) {
+                runCatching { repository.deleteProject(projectId) }
+                    .onFailure { Log.e(TAG, "Delete failed: $projectId", it) }
+            }
             loadProjects()
         }
     }
@@ -225,8 +228,10 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
         if (projectIds.isEmpty()) return
         viewModelScope.launch {
             Log.d(TAG, "Deleting ${projectIds.size} projects")
-            projectIds.forEach { id ->
-                runCatching { repository.deleteProject(id) }.onFailure { Log.e(TAG, "Delete failed: $id", it) }
+            withContext(Dispatchers.IO) {
+                projectIds.forEach { id ->
+                    runCatching { repository.deleteProject(id) }.onFailure { Log.e(TAG, "Delete failed: $id", it) }
+                }
             }
             loadProjects()
         }
@@ -255,7 +260,7 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
      * @param destinationUri 목적지 URI
      */
     fun saveExportedFile(sourceFile: File, destinationUri: Uri) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 context.contentResolver.openOutputStream(destinationUri)?.use { outputStream ->
                     sourceFile.inputStream().use { inputStream ->
