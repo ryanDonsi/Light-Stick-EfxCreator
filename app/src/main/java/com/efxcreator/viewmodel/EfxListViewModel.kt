@@ -54,8 +54,12 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
     private var autoGenJob: Job? = null
 
     companion object {
-        /** 동시에 만들 곡 수 (Light-Stick-Music 과 같게 3개) */
-        private const val PARALLEL_COUNT = 3
+        /**
+         * 동시에 만들 곡 수 (Light-Stick-Music 과 같게 최대 3개).
+         * 곡마다 분석용 PCM 을 통째로 메모리에 올리므로(4분 곡 약 40MB, 최대 10분 약 100MB) 힙이 작은 기기에서는 줄인다.
+         */
+        private val PARALLEL_COUNT: Int =
+            (Runtime.getRuntime().maxMemory() / (160L * 1024 * 1024)).toInt().coerceIn(1, 3)
 
         private const val TAG = "EfxListViewModel"
     }

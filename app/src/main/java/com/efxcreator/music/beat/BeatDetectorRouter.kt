@@ -203,8 +203,9 @@ object BeatDetectorRouter {
             codec.configure(format, null, null, 0); codec.start()
 
             val est     = (sampleRate.toLong() * 300L / hopSamples).toInt()
-            val outLow  = ArrayList<Float>(est); val outMid  = ArrayList<Float>(est)
-            val outFull = ArrayList<Float>(est); val outHigh = ArrayList<Float>(est)
+            // Float 를 박싱하지 않도록 기본형 배열에 모은다
+            val outLow  = FloatBuf(est); val outMid  = FloatBuf(est)
+            val outFull = FloatBuf(est); val outHigh = FloatBuf(est)
 
             var lowZ = 0f; var midLP1 = 0f; var midLP2 = 0f; var highLP = 0f
             var lowSumSq = 0f; var midSumSq = 0f; var fullSumSq = 0f; var highSumSq = 0f
@@ -305,24 +306,34 @@ object BeatDetectorRouter {
     // 유틸리티
     // =========================================================================
 
-    private fun normalize(src: List<Float>): List<Float> {
-        if (src.isEmpty()) return emptyList()
-        val smooth = movingAverage(src, 5)
-        val mx = smooth.maxOrNull() ?: 0f
-        if (mx <= 1e-6f) return List(smooth.size) { 0f }
-        return smooth.map { (it / mx).coerceIn(0f, 1f) }
+    /** 늘어나는 FloatArray (ArrayList<Float> 의 박싱 없이 엔벨로프를 모은다) */
+    private class FloatBuf(capacity: Int) {
+        var data = FloatArray(capacity.coerceAtLeast(16)); private set
+        var size = 0; private set
+        operator fun plusAssign(v: Float) {
+            if (size == data.size) data = data.copyOf(data.size * 2)
+            data[size++] = v
+        }
     }
 
-    private fun movingAverage(src: List<Float>, window: Int): List<Float> {
-        if (src.isEmpty() || window <= 1) return src
-        val out = ArrayList<Float>(src.size); val half = window / 2
-        for (i in src.indices) {
-            var sum = 0f; var cnt = 0
-            val s = max(0, i - half); val e = minOf(src.lastIndex, i + half)
-            for (j in s..e) { sum += src[j]; cnt++ }
-            out += if (cnt == 0) 0f else sum / cnt.toFloat()
+    /** 5칸 이동 평균 후 최댓값으로 0..1 정규화. 결과는 FloatArray 를 감싼 목록이다. */
+    private fun normalize(src: FloatBuf): List<Float> {
+        val n = src.size
+        if (n == 0) return emptyList()
+        val a = src.data
+        val out = FloatArray(n)
+        val half = 2
+        var mx = 0f
+        for (i in 0 until n) {
+            val s = max(0, i - half); val e = minOf(n - 1, i + half)
+            var sum = 0f
+            for (j in s..e) sum += a[j]
+            out[i] = sum / (e - s + 1)
+            if (out[i] > mx) mx = out[i]
         }
-        return out
+        if (mx <= 1e-6f) return FloatArray(n).asList()
+        for (i in 0 until n) out[i] = (out[i] / mx).coerceIn(0f, 1f)
+        return out.asList()
     }
 
     private fun emptyBeatInfo() = BeatInfo(emptyList(), 500L, 4, 0L, null)
