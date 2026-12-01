@@ -27,6 +27,12 @@ class EfxRepository(private val context: Context) {
 
     companion object {
         private const val TAG = "EfxRepository"
+
+        /**
+         * 메타데이터 파일 읽기-수정-쓰기를 한 번에 하나씩만 하게 한다. EfxRepository 는 곳곳에서 새로 만들어지므로
+         * (자동 생성은 3곡을 병렬로 저장) 인스턴스가 아니라 프로세스 전체에서 공유하는 잠금이어야 한다.
+         */
+        private val metadataLock = Any()
     }
 
     // 메타데이터 파일 (항상 내부 저장소)
@@ -132,7 +138,7 @@ class EfxRepository(private val context: Context) {
     /**
      * 프로젝트 메타데이터 저장
      */
-    fun saveProjectsMetadata(metadata: List<EfxProjectMetadata>) {
+    private fun saveProjectsMetadata(metadata: List<EfxProjectMetadata>) {
         try {
             val json = gson.toJson(metadata)
             // 지금 파일이 정상이면 직전 저장본으로 남겨 둔다
@@ -150,29 +156,33 @@ class EfxRepository(private val context: Context) {
      * 단일 프로젝트 메타데이터 추가/업데이트
      */
     fun saveProjectMetadata(metadata: EfxProjectMetadata) {
-        val projects = loadProjectsMetadata().toMutableList()
-        val index = projects.indexOfFirst { it.id == metadata.id }
-
-        if (index >= 0) {
-            projects[index] = metadata
-            Log.d(TAG, "Updated project: ${metadata.id}")
-        } else {
-            projects.add(metadata)
-            Log.d(TAG, "Added new project: ${metadata.id}")
+        updateProjectsMetadata { projects ->
+            val index = projects.indexOfFirst { it.id == metadata.id }
+            if (index >= 0) {
+                projects[index] = metadata
+                Log.d(TAG, "Updated project: ${metadata.id}")
+            } else {
+                projects.add(metadata)
+                Log.d(TAG, "Added new project: ${metadata.id}")
+            }
         }
-
-        saveProjectsMetadata(projects)
 
         // 이름이 바뀌었거나 새로 만든 곡이면 폴더 사본의 이름/위치도 맞춘다
         EfxFolderMirror(context).sync(metadata.id)
+    }
+
+    /** 메타데이터 목록을 잠금 안에서 읽고 [change] 로 고친 뒤 저장한다 (동시 저장이 서로의 변경을 덮어쓰지 않게) */
+    private fun updateProjectsMetadata(change: (MutableList<EfxProjectMetadata>) -> Unit) = synchronized(metadataLock) {
+        val projects = loadProjectsMetadata().toMutableList()
+        change(projects)
+        saveProjectsMetadata(projects)
     }
 
     /**
      * 프로젝트 삭제 (메타데이터와 EFX 파일 모두)
      */
     fun deleteProject(projectId: String) {
-        val projects = loadProjectsMetadata().toMutableList()
-        val project = projects.find { it.id == projectId }
+        val project = loadProjectsMetadata().find { it.id == projectId }
 
         // 저장소 폴더의 사본도 지운다
         EfxFolderMirror(context).remove(projectId)
@@ -191,9 +201,10 @@ class EfxRepository(private val context: Context) {
         getAnalysisFile(projectId).delete()
 
         // 메타데이터에서 제거
-        val removed = projects.removeAll { it.id == projectId }
-        Log.d(TAG, "Removed project from metadata: $removed")
-        saveProjectsMetadata(projects)
+        updateProjectsMetadata { list ->
+            val removed = list.removeAll { it.id == projectId }
+            Log.d(TAG, "Removed project from metadata: $removed")
+        }
     }
 
     /**
