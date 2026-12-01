@@ -23,6 +23,7 @@ import com.lightstick.types.Color as LsColor
 import com.lightstick.types.Colors
 import com.lightstick.types.EffectType
 import com.lightstick.types.LSEffectPayload
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withTimeoutOrNull
@@ -493,6 +494,17 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ── 단발 이펙트 effectIndex ──────────────────────────────
+
+    /**
+     * 응원봉은 직전과 20바이트가 같은 프레임을 무시한다. 단발 전송(FIND, 색 미리보기, 패턴 테스트, Seek/재개 재전송)은
+     * SDK 가 payload 를 그대로 보내므로, 보낼 때마다 effectIndex 를 1..255 로 바꿔 같은 이펙트도 다시 시작되게 한다.
+     */
+    private val effectIndexCounter = AtomicInteger(0)
+
+    private fun LSEffectPayload.withNextEffectIndex(): LSEffectPayload =
+        copy(effectIndex = effectIndexCounter.updateAndGet { (it % 255) + 1 })
+
     // ── 기기 관리: FIND / 그룹 배정 ──────────────────────────────
 
     /** 연결한 기기를 찾을 수 있게 3초간 흰색을 빠르게 깜빡인 뒤 켜 둔다 */
@@ -505,10 +517,10 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
                 period = 3, spf = 100, fade = 100, randomColor = 1, randomDelay = 0,
                 duration = 0, effectIndex = 0
             )
-            device.sendEffect(blink)
+            device.sendEffect(blink.withNextEffectIndex())
             delay(3_000L)
             if (_connected.value?.mac == device.mac && hasPermissions()) {
-                device.sendEffect(blink.copy(effectType = EffectType.ON, period = 0, randomColor = 0))
+                device.sendEffect(blink.copy(effectType = EffectType.ON, period = 0, randomColor = 0).withNextEffectIndex())
             }
         }
     }
@@ -537,7 +549,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
                 val c = previewPending ?: break
                 previewPending = null
                 val device = connectedOrNull() ?: break
-                device.sendEffect(solidPayload(EffectType.ON, c.first, c.second, c.third))
+                device.sendEffect(solidPayload(EffectType.ON, c.first, c.second, c.third).withNextEffectIndex())
                 delay(80L)
             }
         }
@@ -548,7 +560,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         previewPending = null
         previewJob?.cancel()
         val device = connectedOrNull() ?: return
-        device.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0))
+        device.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0).withNextEffectIndex())
     }
 
     // ── 패턴(이펙트 라이브러리) 디바이스 테스트 ────────────────────
@@ -576,11 +588,11 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
                 do {
                     for ((payload, ms) in steps) {
                         if (connectedOrNull() == null) return@launch
-                        device.sendEffect(payload)
+                        device.sendEffect(payload.withNextEffectIndex())
                         delay(ms.coerceAtLeast(10L))
                     }
                 } while (loop)
-                device.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0))
+                device.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0).withNextEffectIndex())
             } finally {
                 _patternTesting.value = false
             }
@@ -591,7 +603,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         patternJob?.cancel()
         patternJob = null
         _patternTesting.value = false
-        connectedOrNull()?.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0))
+        connectedOrNull()?.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0).withNextEffectIndex())
     }
 
     fun setBroadcasting(enabled: Boolean) {
@@ -716,7 +728,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         val frame = loadedFrames?.lastOrNull { it.first <= positionMs }?.second
         val payload = frame?.let { runCatching { LSEffectPayload.fromByteArray(it) }.getOrNull() }
             ?: LSEffectPayload.Effects.off()
-        val sent = device.sendEffect(payload)
+        val sent = device.sendEffect(payload.withNextEffectIndex())
         // 1초 이내 후진 / 10초 이내 전진은 SDK 가 프레임 위치를 다시 계산하지 않으므로 먼 위치 → 실제 위치로 강제 재계산
         device.updatePlaybackPosition(positionMs + FORCE_RESYNC_OFFSET_MS)
         device.updatePlaybackPosition(positionMs)
@@ -766,7 +778,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         val frame = loadedFrames?.lastOrNull { it.first <= positionMs }?.second ?: return false
         val payload = runCatching { LSEffectPayload.fromByteArray(frame) }.getOrNull() ?: return false
         // SDK 타임라인 프레임과 같은 규칙: 프레임 사이에 LED 가 꺼지지 않도록 duration=0
-        return device.sendEffect(payload.copy(duration = 0))
+        return device.sendEffect(payload.copy(duration = 0).withNextEffectIndex())
     }
 
     private fun ByteArray.hex(): String = joinToString(" ") { "%02X".format(it) }

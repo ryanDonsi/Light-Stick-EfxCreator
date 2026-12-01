@@ -26,8 +26,9 @@ object EfxDurations {
 
     /**
      * 실기기 타임라인(`playTimeline`)으로 보낼 프레임 목록.
-     * SDK 는 이제 payload 의 effectIndex / duration 을 바꾸지 않고 그대로 전송하므로 앱이 값을 책임진다.
-     * - effectIndex: 파일에 저장된 이펙트별 순번 그대로
+     * 주의: SDK 2.200.0 의 타임라인 전송(LedControlManager.insertEffectIndex)은 프레임의 effectIndex 를 SDK 가 관리하는
+     * 값으로 덮어쓰고 duration 을 0 으로 지운다. 아래 값은 SDK 가 그대로 보내는 경우(또는 이후 SDK 변경)에 대비한 것이다.
+     * - effectIndex: 파일에 저장된 이펙트별 순번 그대로 (SDK 가 프레임마다 새 값으로 바꿈)
      * - duration: 다음 이펙트가 시작될 때까지(또는 그 이후까지) 이어지는 값은 0(다음 명령까지 유지)으로 보낸다.
      *   전송 지연으로 다음 프레임이 조금 늦게 도착해도 그 사이 LED 가 꺼지지 않게 하기 위해서다 (규격 §4.4 권장).
      *   다음 이펙트보다 일찍 끝나도록 일부러 짧게 지정한 값은 그대로 보내 그만큼 꺼지게 한다.
