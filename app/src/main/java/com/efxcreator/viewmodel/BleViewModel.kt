@@ -388,6 +388,9 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun clearConnectionState() {
         monitorJob?.cancel()
+        findJob?.cancel()
+        patternJob?.cancel()
+        _patternTesting.value = false
         _showMode.value = false
         _connected.value = null
         _info.value = null
@@ -537,9 +540,13 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
     // ── 기기 관리: FIND / 그룹 배정 ──────────────────────────────
 
     /** 연결한 기기를 찾을 수 있게 3초간 흰색을 빠르게 깜빡인 뒤 켜 둔다 */
+    private var findJob: Job? = null
+
     fun sendFind() {
         val device = connectedOrNull() ?: return
-        viewModelScope.launch {
+        // 여러 번 누르면 앞의 3초 타이머가 남아 나중 깜빡임을 중간에 ON 으로 덮어썼다: 앞의 것을 취소한다
+        findJob?.cancel()
+        findJob = viewModelScope.launch {
             val white = Colors.WHITE
             val blink = LSEffectPayload(
                 effectType = EffectType.BLINK, color = white, backgroundColor = LsColor(0, 0, 0),
