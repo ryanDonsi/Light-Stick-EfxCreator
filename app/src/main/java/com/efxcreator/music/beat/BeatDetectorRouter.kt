@@ -1,6 +1,8 @@
 package com.efxcreator.music.beat
 
+import android.media.AudioFormat
 import android.media.MediaCodec
+import java.nio.ByteOrder
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import com.efxcreator.core.Log
@@ -178,11 +180,14 @@ object BeatDetectorRouter {
             }
             extractor.selectTrack(trackIndex)
             val mime         = format.getString(MediaFormat.KEY_MIME)!!
-            val sampleRate   = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            val channelCount = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            val hopSamples   = (sampleRate.toLong() * hopMs / 1000L).toInt().coerceAtLeast(1)
+            // 디코더 출력 형식은 INFO_OUTPUT_FORMAT_CHANGED 로 확정된다(채널 수·샘플레이트가 컨테이너 값과 다를 수 있고,
+            // 기기/코덱에 따라 16bit 가 아니라 float PCM 으로 나올 수도 있다). 처음에는 컨테이너 값으로 시작한다.
+            var sampleRate   = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channelCount = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var floatPcm     = false
+            var hopSamples   = (sampleRate.toLong() * hopMs / 1000L).toInt().coerceAtLeast(1)
             val maxPcmSamp   = if (collectPcm) (sampleRate * MAX_PCM_SECS).toInt() else 0
-            val stepBytes    = channelCount * 2
+            var stepBytes    = channelCount * 2
 
             // Pre-allocate PCM as primitive FloatArray to avoid boxing overhead (4 bytes vs 16 bytes per sample)
             val durationUs   = if (collectPcm && format.containsKey(MediaFormat.KEY_DURATION))
@@ -228,17 +233,18 @@ object BeatDetectorRouter {
                     outIdx >= 0 -> {
                         val buf = codec.getOutputBuffer(outIdx)
                         if (buf != null && bufferInfo.size > 0) {
-                            buf.position(bufferInfo.offset); buf.limit(bufferInfo.offset + bufferInfo.size)
-                            val bytes = ByteArray(bufferInfo.size); buf.get(bytes)
-                            var i = 0
-                            while (i + stepBytes <= bytes.size) {
+                            // 버퍼를 바이트 배열로 복사하지 않고 그 자리에서 읽는다
+                            buf.order(ByteOrder.LITTLE_ENDIAN)
+                            val end = bufferInfo.offset + bufferInfo.size
+                            var i = bufferInfo.offset
+                            while (i + stepBytes <= end) {
                                 var monoSum = 0f
-                                for (c in 0 until channelCount) {
-                                    val lo = bytes[i + c * 2].toInt() and 0xFF
-                                    val hi = bytes[i + c * 2 + 1].toInt()
-                                    monoSum += (hi shl 8 or lo).toShort().toFloat()
+                                if (floatPcm) {
+                                    for (c in 0 until channelCount) monoSum += buf.getFloat(i + c * 4)
+                                } else {
+                                    for (c in 0 until channelCount) monoSum += buf.getShort(i + c * 2) / 32768f
                                 }
-                                val mono = monoSum / channelCount / 32768f
+                                val mono = monoSum / channelCount
                                 if (pcmArray != null && pcmPos < pcmArray.size) pcmArray[pcmPos++] = mono
                                 lowZ   += LOW_ALPHA     * (mono - lowZ)
                                 midLP1 += MID_LP1_ALPHA * (mono - midLP1)
@@ -261,7 +267,16 @@ object BeatDetectorRouter {
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) sawOutputEOS = true
                     }
-                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val out = codec.outputFormat
+                        if (out.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) channelCount = out.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        if (out.containsKey(MediaFormat.KEY_SAMPLE_RATE)) sampleRate = out.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        floatPcm = out.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
+                            out.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                        stepBytes = channelCount * (if (floatPcm) 4 else 2)
+                        hopSamples = (sampleRate.toLong() * hopMs / 1000L).toInt().coerceAtLeast(1)
+                        Log.d(TAG, "decoder output: ${sampleRate}Hz ch=$channelCount float=$floatPcm")
+                    }
                 }
             }
             codec.stop(); codec.release(); extractor.release()
