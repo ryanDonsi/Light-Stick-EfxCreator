@@ -49,19 +49,6 @@ class EfxTimelineLogicTest {
     }
 
     @Test
-    fun clampStoresZeroWhenEffectReachesNext() {
-        // 다음 이펙트에 닿거나 넘는 값은 0(다음까지 유지)으로, 일찍 끝나는 값은 그대로 저장한다
-        val list = listOf(entry(0, 1, duration = 100), entry(1_000, 2, duration = 30), entry(2_000, 3, duration = 500))
-        assertEquals(listOf(0, 30, 500), EfxDurations.clamp(list).map { it.payload.duration })
-    }
-
-    @Test
-    fun fillFullStoresZero() {
-        val list = listOf(entry(1_000, 2), entry(0, 1))
-        assertEquals(listOf(0, 0), EfxDurations.fillFull(list).map { it.payload.duration })
-    }
-
-    @Test
     fun stampEffectIndexGivesIdenticalFramesDifferentIndices() {
         // 같은 이펙트가 연속돼도 20바이트가 달라야 응원봉이 버리지 않는다
         val list = listOf(entry(0, 1), entry(1_000, 1), entry(2_000, 1))

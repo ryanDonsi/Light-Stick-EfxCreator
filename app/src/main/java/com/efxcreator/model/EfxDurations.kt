@@ -10,9 +10,6 @@ import com.lightstick.types.LSEffectPayload
  * - 1~65535 = 이 이펙트가 재생되는 시간. 지나면 LED 가 꺼진다 (다음 이펙트 시각보다 길 수 없다)
  *
  * 타임라인 블록 길이, 이펙트 상세 정보, 자동 생성, 이동/편집이 모두 이 규칙을 같이 쓴다.
- *
- * 다음 이펙트까지(또는 그 너머까지) 이어지는 이펙트는 파일에도 0 으로 저장한다(규격 §2.2/§4.4 "타임라인은 0 권장").
- * 그래서 EFX 파일 값과 기기로 보내는 값이 같고, Music 도 같은 파일을 변환 없이 보낼 수 있다.
  */
 object EfxDurations {
 
@@ -32,8 +29,9 @@ object EfxDurations {
      * SDK 는 타임라인 프레임의 effectIndex·duration 을 바꾸지 않고 그대로 보낸다(bypass). 앱이 둘 다 정한다
      * (그 전 AAR 은 effectIndex 를 세션 고정값으로 덮어쓰고 duration 을 0 으로 지웠다).
      * - effectIndex: 여기서는 파일 값 그대로 두고, 실제 전송 직전 [stampEffectIndex] 로 프레임마다 새 값을 매긴다
-     * - duration: 편집 결과는 [clamp] 로 이미 "다음 이펙트에 닿으면 0" 이 되어 있다. 그 전에 저장된 옛 파일도
-     *   같은 결과가 되도록 여기서 한 번 더 적용한다. 일부러 짧게 지정한 값은 그대로 보내 그만큼 꺼지게 한다.
+     * - duration: 다음 이펙트가 시작될 때까지(또는 그 이후까지) 이어지는 값은 0(다음 명령까지 유지)으로 보낸다.
+     *   전송 지연으로 다음 프레임이 조금 늦게 도착해도 그 사이 LED 가 꺼지지 않게 하기 위해서다 (규격 §4.4 권장).
+     *   다음 이펙트보다 일찍 끝나도록 일부러 짧게 지정한 값은 그대로 보내 그만큼 꺼지게 한다.
      */
     fun timelineFrames(entries: List<EfxEntry>): List<Pair<Long, ByteArray>> =
         entries.mapIndexed { i, e ->
@@ -83,16 +81,20 @@ object EfxDurations {
         }
     }
 
-    /** 자동 생성 결과용: 모든 이펙트를 "다음 이펙트까지 유지"(duration 0)로 둔다 */
-    fun fillFull(entries: List<EfxEntry>): List<EfxEntry> =
-        entries.sortedBy { it.timestampMs }.mapIndexed { i, e ->
-            e.copy(payload = e.payload.copy(duration = 0, effectIndex = indexFor(i)))
+    /** 자동 생성 결과용: 각 이펙트의 duration 을 "다음 이펙트까지의 간격"으로 채운다. OFF 와 마지막 이펙트는 0 */
+    fun fillFull(entries: List<EfxEntry>): List<EfxEntry> {
+        val sorted = entries.sortedBy { it.timestampMs }
+        return sorted.mapIndexed { i, e ->
+            val next = sorted.getOrNull(i + 1)
+            val want = when {
+                e.payload.effectType == EffectType.OFF || next == null -> 0
+                else -> msToTicks(next.timestampMs - e.timestampMs)
+            }
+            e.copy(payload = e.payload.copy(duration = want, effectIndex = indexFor(i)))
         }
+    }
 
-    /**
-     * 저장 형식으로 정리한다: 다음 이펙트 시각에 닿거나 넘는 duration 은 0(다음 이펙트까지 유지)으로 바꾸고,
-     * 다음 이펙트보다 일찍 끝나는 값만 남긴다. OFF 는 0. [entries] 는 시각순이어야 한다.
-     */
+    /** duration 이 다음 이펙트 시각을 넘지 않도록 줄인다 (늘리지는 않는다). OFF 는 0 */
     fun clamp(entries: List<EfxEntry>): List<EfxEntry> =
         entries.mapIndexed { i, e ->
             val p = e.payload
@@ -100,8 +102,8 @@ object EfxDurations {
             val want = when {
                 p.effectType == EffectType.OFF -> 0
                 next == null -> p.duration
-                p.duration > 0 && e.timestampMs + ticksToMs(p.duration) >= next.timestampMs -> 0
-                else -> p.duration
+                p.duration > 0 -> minOf(p.duration, msToTicks(next.timestampMs - e.timestampMs))
+                else -> 0
             }
             if (want == p.duration) e else e.copy(payload = p.copy(duration = want))
         }
@@ -110,9 +112,8 @@ object EfxDurations {
         e.timestampMs to e.payload.copy(duration = 0, effectIndex = 0)
 
     /**
-     * 편집 전([old])에 "다음 이펙트까지 꽉 차 있던" 이펙트(옛 파일의 간격 값)가 편집 후([new])에도 그 자리에 그대로 있으면,
-     * 0(다음 이펙트까지 유지)으로 바꿔 꽉 찬 상태를 유지한다 (이웃 이펙트를 지웠을 때 LED 가 일찍 꺼지지 않도록).
-     * 새로 저장하는 파일은 [clamp] 가 이미 0 으로 두므로 대상이 없다.
+     * 편집 전([old])에 "다음 이펙트까지 꽉 차 있던" 이펙트가 편집 후([new])에도 그 자리에 그대로 있으면,
+     * 새 간격에 맞춰 duration 을 늘리거나 줄여 꽉 찬 상태를 유지한다 (이웃 이펙트를 지웠을 때 LED 가 일찍 꺼지지 않도록).
      * 옮겨졌거나 새로 만든 이펙트는 건드리지 않는다. [new] 는 시각순으로 정렬되어 있어야 한다.
      */
     fun reconcile(old: List<EfxEntry>, new: List<EfxEntry>): List<EfxEntry> {
@@ -127,7 +128,8 @@ object EfxDurations {
         return new.mapIndexed { i, e ->
             val next = new.getOrNull(i + 1)
             if (next != null && e.payload.effectType != EffectType.OFF && full[keyOf(e)] == e.payload.duration) {
-                e.copy(payload = e.payload.copy(duration = 0))
+                val want = msToTicks(next.timestampMs - e.timestampMs)
+                if (want == e.payload.duration) e else e.copy(payload = e.payload.copy(duration = want))
             } else e
         }
     }
