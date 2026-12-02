@@ -364,6 +364,16 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         return ok
     }
 
+    /**
+     * 어플리케이션 제어 해제 = SHOW_EXIT (공연 모드 OFF 와 같다). 앱이 켰는지와 관계없이 보낸다.
+     * 신호가 닿는 모든 응원봉이 대상(groupMask=0)이고 멱등이라 여러 번 눌러도 안전하다.
+     */
+    fun releaseAppControl(): Boolean {
+        val ok = toggleShowMode(false)
+        _message.value = Loc.str(if (ok) R.string.release_app_control_done else R.string.release_app_control_failed)
+        return ok
+    }
+
     /** 앱이 공연 모드를 켠 기기면 연결을 끊기 전에 SHOW_EXIT 를 보낸다. 전송을 제출했으면 true */
     private fun sendShowExitIfNeeded(device: Device): Boolean {
         if (!_showMode.value) return false

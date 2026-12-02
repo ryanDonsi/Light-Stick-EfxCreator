@@ -687,8 +687,10 @@
     <string name="ble_stats_line">Pending %1$d · Peak %2$d · Executed %3$d · Replaced %4$d</string>
     <string name="ble_stats_dropped">Dropped (lost) %1$d</string>
     <string name="ble_stats_reset">Reset statistics</string>
-    <string name="label_show_mode">Show mode</string>
-    <string name="show_mode_desc">Locks the buttons of every light stick in range (except the power button)</string>
+    <string name="label_release_app_control">Release app control</string>
+    <string name="release_app_control_desc">Releases app control of every light stick in range and allows button input again</string>
+    <string name="release_app_control_done">Sent release app control</string>
+    <string name="release_app_control_failed">Could not send release app control</string>
     <string name="label_system_off">SYSTEM OFF</string>
     <string name="system_off_desc">Powers off every light stick in range (cannot be turned back on from the app)</string>
     <string name="control_unsupported_title">Unsupported feature</string>
