@@ -424,7 +424,7 @@ fun EfxListScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    // GLOWSYNC PRO 로고(네온 G + LOWSYNC + 글자 높이 안의 PRO 배지·레벨미터), 앱 아이콘 + 글자 대신
+                    // GLOWSYNC PRO 로고(네온 G + LOWSYNC + PRO 배지 + 레벨미터), 앱 아이콘 + 글자 대신
                     Image(
                         painter = painterResource(id = R.drawable.logo_glowsync_pro),
                         contentDescription = "GLOWSYNC Pro",
