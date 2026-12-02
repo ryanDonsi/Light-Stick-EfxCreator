@@ -303,14 +303,16 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         connectJob?.cancel()
         _connectingMac.value = device.mac
         connectJob = viewModelScope.launch {
-            val result = CompletableDeferred<Throwable?>()
+            val result = CompletableDeferred<Result<Unit>>()
             device.connect(
-                onConnected = { result.complete(null) },
-                onFailed = { e -> result.complete(e) }
+                onConnected = { result.complete(Result.success(Unit)) },
+                onFailed = { e -> result.complete(Result.failure(e)) }
             )
-            // SDK 가 연결도 실패도 알리지 않으면(기기가 꺼짐 등) "연결 중" 이 끝나지 않았다: 시간 제한을 둔다
-            val outcome = withTimeoutOrNull(CONNECT_TIMEOUT_MS) { result.await() }
-                ?: java.util.concurrent.TimeoutException("${CONNECT_TIMEOUT_MS / 1000}s")
+            // SDK 가 연결도 실패도 알리지 않으면(기기가 꺼짐 등) "연결 중" 이 끝나지 않았다: 시간 제한을 둔다.
+            // 성공을 null 로 나타내면 withTimeoutOrNull 의 "시간 초과(null)" 와 구분되지 않으므로 Result 로 감싼다.
+            val r = withTimeoutOrNull(CONNECT_TIMEOUT_MS) { result.await() }
+            val outcome: Throwable? =
+                if (r == null) java.util.concurrent.TimeoutException("${CONNECT_TIMEOUT_MS / 1000}s") else r.exceptionOrNull()
             if (_connectingMac.value == device.mac) _connectingMac.value = null
             if (outcome != null) {
                 if (outcome is java.util.concurrent.TimeoutException) runCatching { device.disconnect() }
