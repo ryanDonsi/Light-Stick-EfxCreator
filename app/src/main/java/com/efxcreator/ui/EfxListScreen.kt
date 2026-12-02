@@ -50,6 +50,9 @@ import com.efxcreator.ui.editor.PlayerSeekBar
 import com.efxcreator.R
 import com.efxcreator.data.EfxFolderSetup
 import com.efxcreator.core.Loc
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 
 /** 어느 공연에도 속하지 않은 곡을 모아 보여 주는 가상 공연의 id */
 private const val UNASSIGNED_ID = "__unassigned__"
@@ -421,11 +424,13 @@ fun EfxListScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AppIcon(size = 36.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Text("GLOWSYNC Pro")
-                    }
+                    // GLOWSYNC PRO 로고(네온 G + LOWSYNC + PRO 배지 + 레벨미터), 앱 아이콘 + 글자 대신
+                    Image(
+                        painter = painterResource(id = R.drawable.logo_glowsync_pro),
+                        contentDescription = "GLOWSYNC Pro",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.height(40.dp)
+                    )
                 },
                 actions = {
                     // 디바이스 연결 정보: 미연결이면 연결 팝업, 연결 중이면 관리 팝업
