@@ -1,7 +1,7 @@
 # Built application files
 *.apk
 *.aar
-# SDK AAR 은 저장소에 함께 둔다 (어떤 SDK 빌드로 만든 앱인지 저장소만 보고 알 수 있게)
+# SDK 라이브러리(app/libs)는 저장소에 포함한다 (Light-Stick-Music 과 동일)
 !app/libs/*.aar
 *.ap_
 *.aab
@@ -17,6 +17,8 @@ bin/
 gen/
 out/
 release/
+# app/src/release 는 소스셋 폴더이므로 무시하지 않는다 (위 release/ 는 빌드 산출물 폴더용)
+!app/src/release/
 
 # Gradle files
 .gradle/
