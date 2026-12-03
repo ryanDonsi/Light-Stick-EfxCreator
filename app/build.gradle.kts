@@ -82,7 +82,7 @@ android {
 
 dependencies {
     // ⭐ LightStick SDK (AAR 파일)
-    implementation(files("libs/lightstick-sdk-2.200.2.aar"))
+    implementation(files("libs/lightstick-sdk-2.200.3.aar"))
 
     // AndroidX Core
     implementation(libs.androidx.core.ktx)
