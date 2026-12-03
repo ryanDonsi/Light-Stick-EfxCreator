@@ -124,12 +124,8 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
     private var connectJob: Job? = null
     private var autoConnectJob: Job? = null
 
-    /**
-     * 이번 실행에서 사용자가 직접 연결을 해제한 기기. 자동 연결·스캔 중 자동 연결·다른 앱 연결 이어받기에서 뺀다
-     * (해제 직후 화면 복귀나 스캔 때문에 곧바로 다시 붙어 "해제가 안 된다"로 보이는 것을 막는다).
-     * 사용자가 그 기기를 직접 다시 연결하면 지운다. 앱을 새로 켜면 비어 있으므로 다음 실행 때는 다시 자동 연결된다.
-     */
-    private val userDisconnectedMacs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    /** 이번 실행에서 사용자가 직접(이 앱 또는 Music 에서) 해제한 기기 — [com.efxcreator.data.DeviceDisconnectSync.userDisconnectedMacs] */
+    private val userDisconnectedMacs get() = com.efxcreator.data.DeviceDisconnectSync.userDisconnectedMacs
 
     companion object {
         private const val TAG = "BleViewModel"

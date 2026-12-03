@@ -51,8 +51,7 @@ class EfxCreatorApplication : Application() {
         // 스캔/연결은 에디터에서 권한을 요청한 뒤 수행한다.
         // 저장된 BLE 명령 간격/큐 크기를 연결 전에 적용한다 (SDK 는 값을 저장하지 않는다)
         com.efxcreator.data.BleCommandSettings.applyStored(this)
-        // 상대 앱(Music)이 사용자가 직접 해제했을 때 보내는 알림을 받는다
-        com.efxcreator.data.DeviceDisconnectSync.register(this)
+        // 상대 앱(Music)의 해제 알림은 매니페스트의 PeerDisconnectReceiver 가 받는다
         restoreSystemConnections(this)
     }
 }
