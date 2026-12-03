@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import com.lightstick.device.ConnectionState
 import kotlinx.coroutines.launch
@@ -493,10 +494,11 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
             readBattery(device)
             launch {
                 LSBluetooth.observeConnectionStates()
-                    .mapNotNull { it[device.mac] }
-                    // 지난 연결의 '끊김' 상태가 남아 있을 수 있으니 연결(중) 상태를 본 뒤의 끊김만 센다
-                    .dropWhile { it is ConnectionState.Disconnected }
-                    .first { it is ConnectionState.Disconnected }
+                    .map { it[device.mac] }
+                    // 지난 연결의 '끊김' 상태가 남아 있을 수 있으니 연결(중) 상태를 본 뒤의 끊김만 센다.
+                    // 목록에서 사라진 것(null)도 끊김으로 본다: 앱이 직접 끊으면 SDK 가 기기 정보를 지워 목록에서 빠질 수 있다.
+                    .dropWhile { it == null || it is ConnectionState.Disconnected }
+                    .first { it == null || it is ConnectionState.Disconnected }
                 onConnectionLost(device, "state flow")
             }
             launch {
