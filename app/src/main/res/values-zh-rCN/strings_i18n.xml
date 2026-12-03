@@ -687,8 +687,10 @@
     <string name="ble_stats_line">待发 %1$d · 峰值 %2$d · 已执行 %3$d · 已替换 %4$d</string>
     <string name="ble_stats_dropped">丢弃(丢失) %1$d</string>
     <string name="ble_stats_reset">重置统计</string>
-    <string name="label_show_mode">演出模式</string>
-    <string name="show_mode_desc">限制信号范围内所有应援棒的按键输入 (电源键除外)</string>
+    <string name="label_release_app_control">解除应用控制</string>
+    <string name="release_app_control_desc">解除信号范围内所有应援棒的应用控制，重新允许按键输入</string>
+    <string name="release_app_control_done">已发送解除应用控制</string>
+    <string name="release_app_control_failed">无法发送解除应用控制</string>
     <string name="label_system_off">SYSTEM OFF</string>
     <string name="system_off_desc">关闭信号范围内所有应援棒的电源 (无法通过应用重新开启)</string>
     <string name="control_unsupported_title">不支持的功能</string>

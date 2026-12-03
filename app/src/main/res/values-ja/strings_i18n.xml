@@ -687,8 +687,10 @@
     <string name="ble_stats_line">待機 %1$d · ピーク %2$d · 実行 %3$d · 置換 %4$d</string>
     <string name="ble_stats_dropped">ドロップ(欠落) %1$d</string>
     <string name="ble_stats_reset">統計をリセット</string>
-    <string name="label_show_mode">公演モード</string>
-    <string name="show_mode_desc">信号が届くすべての応援棒のボタン入力を制限 (電源ボタンを除く)</string>
+    <string name="label_release_app_control">アプリ制御の解除</string>
+    <string name="release_app_control_desc">信号が届くすべての応援棒のアプリ制御を解除し、ボタン入力を再び許可</string>
+    <string name="release_app_control_done">アプリ制御の解除を送信しました</string>
+    <string name="release_app_control_failed">アプリ制御の解除を送信できませんでした</string>
     <string name="label_system_off">SYSTEM OFF</string>
     <string name="system_off_desc">信号が届くすべての応援棒の電源を切る (アプリから再度オンにできません)</string>
     <string name="control_unsupported_title">サポートされていない機能</string>

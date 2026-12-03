@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +71,10 @@ fun PlayerSeekBar(
     val displayMs = dragProgress?.let { (duration * it).toLong() } ?: currentPosition
 
     val gradient = Brush.horizontalGradient(listOf(SEEK_GRADIENT_START, SEEK_GRADIENT_END))
+    // 제스처는 한 번만 등록하고 최신 콜백/길이를 읽는다 (예전에는 처음 받은 onSeekTo 를 계속 써서
+    // 곡을 바꾸면 이전 곡 기준으로 이동할 수 있었고, 길이가 바뀌면 끌던 제스처가 끊겼다)
+    val currentOnSeekTo by rememberUpdatedState(onSeekTo)
+    val currentDuration by rememberUpdatedState(duration)
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -78,13 +82,12 @@ fun PlayerSeekBar(
             Text(TimelineMath.formatTime(duration), style = SEEK_TIME_STYLE, color = SEEK_TEXT)
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
+        // 터치 영역: 막대(4dp) 위아래를 넉넉히 잡는다. 예전 간격(8dp)을 터치 영역에 넣어 전체 높이는 같다.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(16.dp)
-                .pointerInput(duration) {
+                .height(24.dp)
+                .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(pass = PointerEventPass.Main)
                         val startPercent = (down.position.x / size.width).coerceIn(0f, 1f)
@@ -95,8 +98,9 @@ fun PlayerSeekBar(
                             dragProgress = (change.position.x / size.width).coerceIn(0f, 1f)
                         }
 
-                        if (duration > 0) {
-                            onSeekTo((duration * (dragProgress ?: startPercent)).toLong())
+                        val d = currentDuration
+                        if (d > 0) {
+                            currentOnSeekTo((d * (dragProgress ?: startPercent)).toLong())
                         }
                         dragProgress = null
                     }

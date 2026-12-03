@@ -23,12 +23,6 @@ import kotlin.math.*
  */
 object BeatDetectorV3 {
 
-    /** 정확도 진단용 JSON 저장(v3_analysis/bpm_results.jsonl) On/Off. 평상시 OFF, 분석 필요할 때만 켜서 사용. */
-    private const val ENABLE_JSON_EXPORT = false
-
-    /** ENABLE_JSON_EXPORT=true일 때 JSON을 남길 곡 제목 필터. 비어 있으면 전곡 저장. */
-    private val JSON_EXPORT_TITLE_FILTER = emptySet<String>()
-
     // ════════════════════════════════════════════════════════════════════
     // 단위 변환 함수 - 모든 코드에서 일관된 단위 사용을 강제
     // beatMs: Long = milliseconds between beats = 60_000 / BPM
@@ -2039,142 +2033,6 @@ object BeatDetectorV3 {
             0L
         }
 
-        val finalBpmForLog = bpmFromBeatMs(finalBeatMs)
-
-        // V3.5 섹션별 BPM 분석 데이터 저장 (JSON) - 정확도 진단용, 평상시 OFF
-        if (ENABLE_JSON_EXPORT && context != null && songTitle != null &&
-            (JSON_EXPORT_TITLE_FILTER.isEmpty() || songTitle in JSON_EXPORT_TITLE_FILTER)) {
-            try {
-                val sectionBpmList = collectedSectionBpms.joinToString(",") { (ms, bpm) ->
-                    "{\"timeMs\":$ms,\"bpm\":${bpm.toInt()}}"
-                }
-
-                // V3.6 DEBUG: bestBpm은 BPM 단위, 따라서:
-                // - methodABeatMs = 비트 간격 (ms) = beatMsFromBpm(bestBpm)
-                // - bestBpm = BPM 값 (그대로)
-                val globalBpmMs = methodABeatMs
-                val globalBpmValue = bestBpm  // BPM 값 그자체
-
-                // V3.8: Tempogram 분석 데이터 수집 (Tempogram 개선용)
-                val tempogramInsightsJson = if (tempogram != null && collectedSectionBpms.isNotEmpty()) {
-                    try {
-                        val insights = analyzeTempogramForInsights(tempogram, params.hopMs, finalBeatMs, collectedSectionBpms)
-                        ",\"tempogram_insights\":{" +
-                                "\"bestBpm\":${String.format("%.1f", insights.bestBpm)}," +
-                                "\"confidence\":${String.format("%.1f", insights.confidence)}," +
-                                "\"topPeaks\":[${insights.topPeaks.take(5).joinToString(",") { peak ->
-                                    "{\"bpm\":${String.format("%.1f", peak.bpm)}," +
-                                    "\"scorePercent\":${peak.scorePercent}," +
-                                    "\"peakType\":\"${peak.peakType}\"}"
-                                }}]," +
-                                "\"secondaryPeakRatio\":${String.format("%.2f", insights.secondaryPeakRatio)}" +
-                                "}"
-                    } catch (e: Exception) {
-                        ""
-                    }
-                } else {
-                    ""
-                }
-
-                // V4.0: 다중 피크 평가 후보 목록 JSON (Stray Kids/TOMBOY 등 진단용)
-                val peakEvaluationJson = if (peakCandidates.isNotEmpty()) {
-                    try {
-                        ",\"v4_peak_evaluation\":[${peakCandidates.joinToString(",") { cand ->
-                            "{\"bpm\":${String.format("%.1f", cand.bpm)}," +
-                            "\"acStrength\":${String.format("%.3f", cand.acStrength)}," +
-                            "\"prior\":${String.format("%.3f", cand.prior)}," +
-                            "\"temporalConsistency\":${String.format("%.3f", cand.temporalConsistency)}," +
-                            "\"compositeScore\":${String.format("%.3f", cand.compositeScore)}," +
-                            "\"selected\":${cand.selected}}"
-                        }}]"
-                    } catch (e: Exception) {
-                        ""
-                    }
-                } else {
-                    ""
-                }
-
-                // V4.3: 하모닉 필터링 전(raw) 절반-lag 진단 정보 JSON (박구윤 - 뿐이고 등 진단용)
-                val rawHarmonicDiagJson = if (rawHarmonicDiag != null) {
-                    try {
-                        ",\"v4_3_raw_harmonic_diag\":{" +
-                        "\"bestLagRawStrength\":${String.format("%.4f", rawHarmonicDiag.bestLagRawStrength)}," +
-                        "\"halfLagBpm\":${String.format("%.1f", rawHarmonicDiag.halfLagBpm)}," +
-                        "\"halfLagRawStrength\":${String.format("%.4f", rawHarmonicDiag.halfLagRawStrength)}," +
-                        "\"halfLagRawRatio\":${String.format("%.4f", rawHarmonicDiag.halfLagRawRatio)}," +
-                        "\"halfLagFilteredStrength\":${String.format("%.4f", rawHarmonicDiag.halfLagFilteredStrength)}," +
-                        "\"halfLagTemporalConsistency\":${String.format("%.4f", rawHarmonicDiag.halfLagTemporalConsistency)}" +
-                        "}"
-                    } catch (e: Exception) {
-                        ""
-                    }
-                } else {
-                    ""
-                }
-
-                // V4.4: ODF 뾰족함/뭉개짐 진단 정보 JSON (에너지가 계속 높은 곡의 자기상관 왜곡 가설 검증용)
-                val odfShapeDiag = computeOdfShapeDiag(integratedOdf, params.hopMs, finalBeatMs)
-                val odfShapeDiagJson = if (odfShapeDiag != null) {
-                    try {
-                        ",\"v4_4_odf_shape_diag\":{" +
-                        "\"mean\":${String.format("%.5f", odfShapeDiag.mean)}," +
-                        "\"std\":${String.format("%.5f", odfShapeDiag.std)}," +
-                        "\"cv\":${String.format("%.4f", odfShapeDiag.cv)}," +
-                        "\"max\":${String.format("%.5f", odfShapeDiag.max)}," +
-                        "\"maxToMeanRatio\":${String.format("%.3f", odfShapeDiag.maxToMeanRatio)}," +
-                        "\"peakCount\":${odfShapeDiag.peakCount}," +
-                        "\"expectedBeatCount\":${String.format("%.1f", odfShapeDiag.expectedBeatCount)}," +
-                        "\"peakCountRatio\":${String.format("%.3f", odfShapeDiag.peakCountRatio)}" +
-                        "}"
-                    } catch (e: Exception) {
-                        ""
-                    }
-                } else {
-                    ""
-                }
-
-                val analysisJson = "{" +
-                        "\"title\":\"$songTitle\"," +
-                        "\"v3_5_analysis\":{" +
-                        "\"beatGenerationMethod\":\"dpBeatTracker\"," +
-                        "\"beatsGenerated\":${beats.size}," +
-                        "\"finalBeatMs\":$finalBeatMs," +
-                        "\"finalBpm\":${String.format("%.1f", finalBpmForLog)}," +
-                        "\"confidence\":${String.format("%.1f", confidence * 100)}," +
-                        "\"timeSignature\":\"${timeSignature.type}\"," +
-                        "\"downbeatMs\":$downbeatMs" +
-                        "}," +
-                        "\"v3_6_debug\":{" +
-                        "\"globalBpmMs\":$globalBpmMs," +
-                        "\"globalBpm\":${String.format("%.1f", globalBpmValue)}," +
-                        "\"methodBBpm\":${if (methodBBpm > 0) String.format("%.1f", methodBBpm) else "0.0"}," +
-                        "\"medianBpmBeforeAdjust\":${if (collectedSectionBpms.isNotEmpty()) String.format("%.1f", calculateMedianBpmFromSections(collectedSectionBpms)) else "0.0"}," +
-                        "\"octaveCorrectionReason\":\"${octaveCorrectionReason.replace("\"", "'")}\"," +
-                        "\"methodSelectionReason\":\"${methodSelectionReason.replace("\"", "'")}\"" +
-                        "}," +
-                        "\"sectionAnalysis\":{" +
-                        "\"totalSections\":${collectedSectionBpms.size}," +
-                        "\"medianBpm\":${if (collectedSectionBpms.isNotEmpty()) calculateMedianBpmFromSections(collectedSectionBpms).toInt() else 0}," +
-                        "\"sectionBpms\":[$sectionBpmList]" +
-                        "}," +
-                        "\"durationMs\":${durationMs}" +
-                        tempogramInsightsJson +
-                        peakEvaluationJson +
-                        rawHarmonicDiagJson +
-                        odfShapeDiagJson +
-                        "}"
-
-                val filesDir = context.filesDir
-                val analysisDir = java.io.File(filesDir, "v3_analysis")
-                if (!analysisDir.exists()) {
-                    analysisDir.mkdirs()
-                }
-                val file = java.io.File(analysisDir, "bpm_results.jsonl")
-                file.appendText(analysisJson + "\n")
-            } catch (e: Exception) {
-                // JSON 저장 실패는 무시 (진단용 데이터이므로 실패해도 분석 자체엔 영향 없음)
-            }
-        }
 
         // 결과 생성
         val result = DetectResultV3(
@@ -2237,12 +2095,6 @@ object BeatDetectorV3 {
             val variance = globalOdf.map { (it - odfMean) * (it - odfMean) }.average()
             kotlin.math.sqrt(variance.toDouble()).toFloat()
         } else 0f
-        val odfStats = mapOf(
-            "size" to globalOdf.size,
-            "max" to String.format("%.6f", odfMax),
-            "mean" to String.format("%.6f", odfMean),
-            "std" to String.format("%.6f", odfStd)
-        )
 
         // 분석 데이터 수집용 변수 초기화
         var methodABpm = bestBpm.toLong()
@@ -2575,78 +2427,6 @@ object BeatDetectorV3 {
             "methodUsed" to (if (reason.contains("section")) "section_based" else "global")
         )
 
-        // JSON으로 종합 분석 데이터 저장 (정확도 진단용, 평상시 OFF)
-        if (ENABLE_JSON_EXPORT && context != null && songTitle != null &&
-            (JSON_EXPORT_TITLE_FILTER.isEmpty() || songTitle in JSON_EXPORT_TITLE_FILTER)) {
-            try {
-                val sectionBpmList = collectedSectionBpms.map { it.second.toInt() }
-                val odfSizeVal = (odfStats["size"] as? Int) ?: 0
-                val odfMaxStr = odfStats["max"]?.toString() ?: "0"
-                val odfMeanStr = odfStats["mean"]?.toString() ?: "0"
-                val odfStdStr = odfStats["std"]?.toString() ?: "0"
-
-                // AC Peaks JSON 배열 생성
-                val acPeaksJson = if (acPeaksList.isNotEmpty()) {
-                    acPeaksList.mapIndexed { idx, peak ->
-                        val bpmVal = peak["bpm"]?.toString() ?: "0"
-                        val acVal = peak["ac"]?.toString() ?: "0"
-                        val acRawVal = peak["ac_raw"]?.toString() ?: "0"
-                        val ratioVal = peak["ratio"]?.toString() ?: "0"
-                        "{\"index\":$idx,\"bpm\":$bpmVal,\"ac\":\"$acVal\",\"ac_raw\":\"$acRawVal\",\"ratio\":\"$ratioVal\"}"
-                    }.joinToString(",")
-                } else ""
-
-                // Section Details JSON 배열 생성
-                val sectionDetailsJson = if (sectionDetailsList.isNotEmpty()) {
-                    sectionDetailsList.map { section ->
-                        val idx = section["index"]?.toString() ?: "0"
-                        val start = section["startMs"]?.toString() ?: "0"
-                        val end = section["endMs"]?.toString() ?: "0"
-                        val bpm = section["bpm"]?.toString() ?: "0"
-                        val beats = section["expectedBeats"]?.toString() ?: "0"
-                        "{\"index\":$idx,\"startMs\":$start,\"endMs\":$end,\"bpm\":$bpm,\"expectedBeats\":$beats}"
-                    }.joinToString(",")
-                } else ""
-
-                // JSON 구조: 모든 분석 데이터 포함
-                val analysisJson = "{" +
-                        "\"title\":\"$songTitle\"," +
-                        "\"bpmResults\":{" +
-                        "\"finalBpm\":$finalBpm," +
-                        "\"methodABpm\":$methodABpm," +
-                        "\"methodBBpm\":$methodBBpm," +
-                        "\"confidence\":${String.format("%.1f", adjustedConfidence * 100)}" +
-                        "}," +
-                        "\"odfStats\":{" +
-                        "\"size\":$odfSizeVal," +
-                        "\"max\":\"$odfMaxStr\"," +
-                        "\"mean\":\"$odfMeanStr\"," +
-                        "\"std\":\"$odfStdStr\"" +
-                        "}," +
-                        "\"acPeaks\":[$acPeaksJson]," +
-                        "\"sectionDetails\":[$sectionDetailsJson]," +
-                        "\"dpTracking\":{" +
-                        "\"beatCount\":${dpTrackingResults["beatCount"]?.toString() ?: "0"}," +
-                        "\"reason\":\"${dpTrackingResults["reason"]?.toString() ?: ""}\"," +
-                        "\"methodUsed\":\"${dpTrackingResults["methodUsed"]?.toString() ?: ""}\"" +
-                        "}," +
-                        "\"metadata\":{" +
-                        "\"sectionCount\":${collectedSectionBpms.size}," +
-                        "\"sectionBpms\":[${sectionBpmList.joinToString(",")}]" +
-                        "}" +
-                        "}"
-
-                val filesDir = context.filesDir
-                val analysisDir = java.io.File(filesDir, "v3_analysis")
-                if (!analysisDir.exists()) {
-                    analysisDir.mkdirs()
-                }
-                val file = java.io.File(analysisDir, "bpm_results.jsonl")
-                file.appendText(analysisJson + "\n")
-            } catch (e: Exception) {
-                // JSON 저장 실패는 무시 (진단용 데이터이므로 실패해도 분석 자체엔 영향 없음)
-            }
-        }
 
         return DetectResultV3(
             beats = beats,

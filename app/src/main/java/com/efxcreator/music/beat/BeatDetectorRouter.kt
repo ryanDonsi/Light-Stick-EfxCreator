@@ -1,6 +1,8 @@
 package com.efxcreator.music.beat
 
+import android.media.AudioFormat
 import android.media.MediaCodec
+import java.nio.ByteOrder
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import com.efxcreator.core.Log
@@ -178,11 +180,14 @@ object BeatDetectorRouter {
             }
             extractor.selectTrack(trackIndex)
             val mime         = format.getString(MediaFormat.KEY_MIME)!!
-            val sampleRate   = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            val channelCount = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            val hopSamples   = (sampleRate.toLong() * hopMs / 1000L).toInt().coerceAtLeast(1)
+            // 디코더 출력 형식은 INFO_OUTPUT_FORMAT_CHANGED 로 확정된다(채널 수·샘플레이트가 컨테이너 값과 다를 수 있고,
+            // 기기/코덱에 따라 16bit 가 아니라 float PCM 으로 나올 수도 있다). 처음에는 컨테이너 값으로 시작한다.
+            var sampleRate   = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channelCount = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var floatPcm     = false
+            var hopSamples   = (sampleRate.toLong() * hopMs / 1000L).toInt().coerceAtLeast(1)
             val maxPcmSamp   = if (collectPcm) (sampleRate * MAX_PCM_SECS).toInt() else 0
-            val stepBytes    = channelCount * 2
+            var stepBytes    = channelCount * 2
 
             // Pre-allocate PCM as primitive FloatArray to avoid boxing overhead (4 bytes vs 16 bytes per sample)
             val durationUs   = if (collectPcm && format.containsKey(MediaFormat.KEY_DURATION))
@@ -198,8 +203,9 @@ object BeatDetectorRouter {
             codec.configure(format, null, null, 0); codec.start()
 
             val est     = (sampleRate.toLong() * 300L / hopSamples).toInt()
-            val outLow  = ArrayList<Float>(est); val outMid  = ArrayList<Float>(est)
-            val outFull = ArrayList<Float>(est); val outHigh = ArrayList<Float>(est)
+            // Float 를 박싱하지 않도록 기본형 배열에 모은다
+            val outLow  = FloatBuf(est); val outMid  = FloatBuf(est)
+            val outFull = FloatBuf(est); val outHigh = FloatBuf(est)
 
             var lowZ = 0f; var midLP1 = 0f; var midLP2 = 0f; var highLP = 0f
             var lowSumSq = 0f; var midSumSq = 0f; var fullSumSq = 0f; var highSumSq = 0f
@@ -228,17 +234,18 @@ object BeatDetectorRouter {
                     outIdx >= 0 -> {
                         val buf = codec.getOutputBuffer(outIdx)
                         if (buf != null && bufferInfo.size > 0) {
-                            buf.position(bufferInfo.offset); buf.limit(bufferInfo.offset + bufferInfo.size)
-                            val bytes = ByteArray(bufferInfo.size); buf.get(bytes)
-                            var i = 0
-                            while (i + stepBytes <= bytes.size) {
+                            // 버퍼를 바이트 배열로 복사하지 않고 그 자리에서 읽는다
+                            buf.order(ByteOrder.LITTLE_ENDIAN)
+                            val end = bufferInfo.offset + bufferInfo.size
+                            var i = bufferInfo.offset
+                            while (i + stepBytes <= end) {
                                 var monoSum = 0f
-                                for (c in 0 until channelCount) {
-                                    val lo = bytes[i + c * 2].toInt() and 0xFF
-                                    val hi = bytes[i + c * 2 + 1].toInt()
-                                    monoSum += (hi shl 8 or lo).toShort().toFloat()
+                                if (floatPcm) {
+                                    for (c in 0 until channelCount) monoSum += buf.getFloat(i + c * 4)
+                                } else {
+                                    for (c in 0 until channelCount) monoSum += buf.getShort(i + c * 2) / 32768f
                                 }
-                                val mono = monoSum / channelCount / 32768f
+                                val mono = monoSum / channelCount
                                 if (pcmArray != null && pcmPos < pcmArray.size) pcmArray[pcmPos++] = mono
                                 lowZ   += LOW_ALPHA     * (mono - lowZ)
                                 midLP1 += MID_LP1_ALPHA * (mono - midLP1)
@@ -261,7 +268,16 @@ object BeatDetectorRouter {
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) sawOutputEOS = true
                     }
-                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val out = codec.outputFormat
+                        if (out.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) channelCount = out.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        if (out.containsKey(MediaFormat.KEY_SAMPLE_RATE)) sampleRate = out.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        floatPcm = out.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
+                            out.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                        stepBytes = channelCount * (if (floatPcm) 4 else 2)
+                        hopSamples = (sampleRate.toLong() * hopMs / 1000L).toInt().coerceAtLeast(1)
+                        Log.d(TAG, "decoder output: ${sampleRate}Hz ch=$channelCount float=$floatPcm")
+                    }
                 }
             }
             codec.stop(); codec.release(); extractor.release()
@@ -290,24 +306,34 @@ object BeatDetectorRouter {
     // 유틸리티
     // =========================================================================
 
-    private fun normalize(src: List<Float>): List<Float> {
-        if (src.isEmpty()) return emptyList()
-        val smooth = movingAverage(src, 5)
-        val mx = smooth.maxOrNull() ?: 0f
-        if (mx <= 1e-6f) return List(smooth.size) { 0f }
-        return smooth.map { (it / mx).coerceIn(0f, 1f) }
+    /** 늘어나는 FloatArray (ArrayList<Float> 의 박싱 없이 엔벨로프를 모은다) */
+    private class FloatBuf(capacity: Int) {
+        var data = FloatArray(capacity.coerceAtLeast(16)); private set
+        var size = 0; private set
+        operator fun plusAssign(v: Float) {
+            if (size == data.size) data = data.copyOf(data.size * 2)
+            data[size++] = v
+        }
     }
 
-    private fun movingAverage(src: List<Float>, window: Int): List<Float> {
-        if (src.isEmpty() || window <= 1) return src
-        val out = ArrayList<Float>(src.size); val half = window / 2
-        for (i in src.indices) {
-            var sum = 0f; var cnt = 0
-            val s = max(0, i - half); val e = minOf(src.lastIndex, i + half)
-            for (j in s..e) { sum += src[j]; cnt++ }
-            out += if (cnt == 0) 0f else sum / cnt.toFloat()
+    /** 5칸 이동 평균 후 최댓값으로 0..1 정규화. 결과는 FloatArray 를 감싼 목록이다. */
+    private fun normalize(src: FloatBuf): List<Float> {
+        val n = src.size
+        if (n == 0) return emptyList()
+        val a = src.data
+        val out = FloatArray(n)
+        val half = 2
+        var mx = 0f
+        for (i in 0 until n) {
+            val s = max(0, i - half); val e = minOf(n - 1, i + half)
+            var sum = 0f
+            for (j in s..e) sum += a[j]
+            out[i] = sum / (e - s + 1)
+            if (out[i] > mx) mx = out[i]
         }
-        return out
+        if (mx <= 1e-6f) return FloatArray(n).asList()
+        for (i in 0 until n) out[i] = (out[i] / mx).coerceIn(0f, 1f)
+        return out.asList()
     }
 
     private fun emptyBeatInfo() = BeatInfo(emptyList(), 500L, 4, 0L, null)

@@ -23,6 +23,7 @@ import com.lightstick.types.Color as LsColor
 import com.lightstick.types.Colors
 import com.lightstick.types.EffectType
 import com.lightstick.types.LSEffectPayload
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,6 +33,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import com.lightstick.device.ConnectionState
 import kotlinx.coroutines.launch
 import com.efxcreator.EfxCreatorApplication
 import com.efxcreator.R
@@ -115,7 +122,11 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
 
     private var scanJob: Job? = null
     private var monitorJob: Job? = null
+    private var connectJob: Job? = null
     private var autoConnectJob: Job? = null
+
+    /** 이번 실행에서 사용자가 직접(이 앱 또는 Music 에서) 해제한 기기 — [com.efxcreator.data.DeviceDisconnectSync.userDisconnectedMacs] */
+    private val userDisconnectedMacs get() = com.efxcreator.data.DeviceDisconnectSync.userDisconnectedMacs
 
     companion object {
         private const val TAG = "BleViewModel"
@@ -125,6 +136,10 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         /** SDK 가 프레임 위치를 다시 계산하는 기준(앞으로 10초 초과)을 넘기는 값 */
         private const val FORCE_RESYNC_OFFSET_MS = 11_000L
         private const val AUTO_CONNECT_TIMEOUT_MS = 15_000L
+        /** 사용자가 고른 기기에 연결을 기다리는 최대 시간. 넘으면 시도를 접고 알린다 */
+        private const val CONNECT_TIMEOUT_MS = 15_000L
+        /** 연결 상태 이벤트를 놓쳤을 때를 대비한 보조 확인 주기 (배터리 읽기와 같이 한다) */
+        private const val MONITOR_FALLBACK_MS = 30_000L
         /** 연결을 끊기 전에 SHOW_EXIT 가 나갈 시간 */
         private const val SHOW_EXIT_DISCONNECT_DELAY_MS = 300L
 
@@ -156,8 +171,19 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * 앱이 화면에 돌아올 때 호출한다: 연결된 기기가 없는데 다른 앱(Light-Stick-Music 등)이 연결해 둔 응원봉이 있으면 이어받는다.
      * SDK 의 시스템 연결 복원을 다시 돌리고, 연결이 끝날 때까지 잠시(최대 약 6초) 확인한다.
+     * 이어받을 기기가 없으면 자동 연결을 다시 시도한다 (앱보다 응원봉을 늦게 켠 경우).
+     * 이번 실행에서 사용자가 직접 해제한 기기는 이어받지 않고, SDK 복원이 다시 붙여 놓았으면 끊는다.
      */
     fun refreshSystemConnection() {
+        // 백그라운드에 있는 동안 끊겼으면(예: Music 에서 해제) 연결 표시를 바로 정리한다. 감시 코루틴은 백그라운드에서
+        // 늦게 돌 수 있어서, 화면에 돌아오는 순간 SDK 의 실제 연결 상태로 한 번 더 맞춘다.
+        _connected.value?.let { device ->
+            val alive = hasPermissions() && runCatching { device.isConnected() }.getOrDefault(false)
+            if (!alive) {
+                Log.d(TAG, "onStart: ${device.mac} no longer connected, clearing")
+                onConnectionLost(device, "onStart check")
+            }
+        }
         if (_connected.value != null || adoptJob?.isActive == true || !hasPermissions()) return
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         if (btManager?.adapter?.isEnabled != true) return
@@ -166,7 +192,12 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
             repeat(12) {
                 delay(500L)
                 if (_connected.value != null) return@launch
-                val found = runCatching { LSBluetooth.connectedDevices().firstOrNull() }.getOrNull()
+                val devices = runCatching { LSBluetooth.connectedDevices() }.getOrDefault(emptyList())
+                devices.filter { it.mac in userDisconnectedMacs }.forEach {
+                    Log.d(TAG, "restore re-attached user-disconnected device, releasing: ${it.mac}")
+                    runCatching { it.disconnect() }
+                }
+                val found = devices.firstOrNull { it.mac !in userDisconnectedMacs }
                 if (found != null) {
                     Log.d(TAG, "adopted system-connected device: ${found.mac}")
                     _connected.value = found
@@ -174,6 +205,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
             }
+            if (_connected.value == null) tryAutoConnect()
         }
     }
 
@@ -194,21 +226,37 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun tryAutoConnect() {
         if (_connected.value != null || autoConnectJob?.isActive == true) return
-        val targets = _autoConnectDevices.value
-        if (targets.isEmpty() || !hasPermissions()) return
+        val targets = _autoConnectDevices.value.filter { it.first !in userDisconnectedMacs }
+        if (targets.isEmpty() || !hasPermissions() || _connectingMac.value != null) return
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         if (btManager?.adapter?.isEnabled != true) return
 
         autoConnectJob = viewModelScope.launch {
             for ((mac, name) in targets) {
                 if (_connected.value != null) break
-                val device = runCatching { LSBluetooth.bondedDevices().firstOrNull { it.mac == mac } }.getOrNull()
-                    ?: Device(mac, name, null)
+                // 이름은 SDK 이름 필터(…LS/GL/RL)에 쓰이므로, 본딩 정보에 이름이 없으면 저장해 둔 이름을 넣는다
+                val bonded = runCatching { LSBluetooth.bondedDevices().firstOrNull { it.mac == mac } }.getOrNull()
+                val device = when {
+                    bonded == null -> Device(mac, name, null)
+                    bonded.name.isNullOrBlank() -> bonded.copy(name = name)
+                    else -> bonded
+                }
                 val result = CompletableDeferred<Boolean>()
                 _connectingMac.value = mac
                 Log.d(TAG, "autoConnect: $mac")
-                device.connect(onConnected = { result.complete(true) }, onFailed = { result.complete(false) })
-                val ok = withTimeoutOrNull(AUTO_CONNECT_TIMEOUT_MS) { result.await() } ?: false
+                device.connect(
+                    onConnected = { result.complete(true) },
+                    onFailed = { e -> Log.w(TAG, "autoConnect failed: $mac ${e.message}"); result.complete(false) }
+                )
+                val ok = try {
+                    withTimeoutOrNull(AUTO_CONNECT_TIMEOUT_MS) { result.await() }
+                        ?: false.also { Log.w(TAG, "autoConnect timeout: $mac") }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // 사용자가 해제를 눌러 자동 연결을 멈췄다: 진행 중인 연결도 취소해서 연결이 남지 않게 한다
+                    if (_connectingMac.value == mac) _connectingMac.value = null
+                    runCatching { device.disconnect() }
+                    throw e
+                }
                 _connectingMac.value = null
                 if (!ok) {
                     runCatching { device.disconnect() }
@@ -261,8 +309,16 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         Log.d(TAG, "startScan: ${SCAN_SECONDS}s (name filter LS/GL/RL)")
         try {
             LSBluetooth.startScan(SCAN_SECONDS) { device ->
-                if (_found.value.none { it.mac == device.mac }) {
-                    _found.value = _found.value + device
+                // 콜백이 어느 스레드에서 오든 확인과 추가를 한 번에 해서 같은 기기가 두 번 들어가거나 빠지지 않게 한다
+                _found.update { list -> if (list.any { it.mac == device.mac }) list else list + device }
+                // 자동 연결로 등록된 기기가 스캔에 잡히면 바로 연결한다 (이번 실행에서 사용자가 직접 끊은 기기는 제외)
+                if (isAutoConnect(device.mac) && device.mac !in userDisconnectedMacs) {
+                    viewModelScope.launch {
+                        if (_connected.value == null && _connectingMac.value == null && autoConnectJob?.isActive != true) {
+                            Log.d(TAG, "autoConnect on scan: ${device.mac}")
+                            connectInternal(device, userInitiated = false)
+                        }
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -284,29 +340,48 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         _scanning.value = false
     }
 
-    fun connect(device: Device) {
+    /** 사용자가 목록에서 기기를 골라 연결한다 */
+    fun connect(device: Device) = connectInternal(device, userInitiated = true)
+
+    private fun connectInternal(device: Device, userInitiated: Boolean) {
+        // 사용자가 직접 다시 연결하면 '직접 해제한 기기' 표시를 지운다
+        if (userInitiated) userDisconnectedMacs.remove(device.mac)
         if (!hasPermissions()) {
             _message.value = Loc.str(R.string.device_ui_2)
             return
         }
         stopScan()
+        connectJob?.cancel()
         _connectingMac.value = device.mac
-        device.connect(
-            onConnected = {
-                _connectingMac.value = null
-                _connected.value = device
-                startMonitoring(device)
-                _message.value = Loc.str(R.string.ble_view_model_4, device.name ?: device.mac)
-            },
-            onFailed = { e ->
-                _connectingMac.value = null
-                _message.value = Loc.str(R.string.ble_view_model_5, e.message)
+        connectJob = viewModelScope.launch {
+            val result = CompletableDeferred<Result<Unit>>()
+            device.connect(
+                onConnected = { result.complete(Result.success(Unit)) },
+                onFailed = { e -> result.complete(Result.failure(e)) }
+            )
+            // SDK 가 연결도 실패도 알리지 않으면(기기가 꺼짐 등) "연결 중" 이 끝나지 않았다: 시간 제한을 둔다.
+            // 성공을 null 로 나타내면 withTimeoutOrNull 의 "시간 초과(null)" 와 구분되지 않으므로 Result 로 감싼다.
+            val r = withTimeoutOrNull(CONNECT_TIMEOUT_MS) { result.await() }
+            val outcome: Throwable? =
+                if (r == null) java.util.concurrent.TimeoutException("${CONNECT_TIMEOUT_MS / 1000}s") else r.exceptionOrNull()
+            if (_connectingMac.value == device.mac) _connectingMac.value = null
+            if (outcome != null) {
+                if (outcome is java.util.concurrent.TimeoutException) runCatching { device.disconnect() }
+                _message.value = Loc.str(R.string.ble_view_model_5, outcome.message)
+                return@launch
             }
-        )
+            _connected.value = device
+            startMonitoring(device)
+            _message.value = Loc.str(R.string.ble_view_model_4, device.name ?: device.mac)
+        }
     }
 
     fun disconnect() {
         val device = _connected.value ?: return
+        // 직접 해제한 기기는 이번 실행 동안 자동으로 다시 붙이지 않는다. 진행 중인 자동 연결·이어받기도 멈춘다
+        userDisconnectedMacs += device.mac
+        autoConnectJob?.cancel()
+        adoptJob?.cancel()
         // 공연 모드를 켠 상태면 해제를 먼저 보낸다. 연결이 끊긴 뒤에는 FF0A 를 쓸 수 없고 공연 모드는 재부팅까지 남는다.
         val exitSent = sendShowExitIfNeeded(device)
         // 끊은 뒤에 알린다: 사용자가 직접 해제한 것이므로 같은 기기를 쥐고 있는 다른 앱(Music)에도 알린다
@@ -344,6 +419,16 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         return ok
     }
 
+    /**
+     * 어플리케이션 제어 해제 = SHOW_EXIT (공연 모드 OFF 와 같다). 앱이 켰는지와 관계없이 보낸다.
+     * 신호가 닿는 모든 응원봉이 대상(groupMask=0)이고 멱등이라 여러 번 눌러도 안전하다.
+     */
+    fun releaseAppControl(): Boolean {
+        val ok = toggleShowMode(false)
+        _message.value = Loc.str(if (ok) R.string.release_app_control_done else R.string.release_app_control_failed)
+        return ok
+    }
+
     /** 앱이 공연 모드를 켠 기기면 연결을 끊기 전에 SHOW_EXIT 를 보낸다. 전송을 제출했으면 true */
     private fun sendShowExitIfNeeded(device: Device): Boolean {
         if (!_showMode.value) return false
@@ -370,6 +455,9 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun clearConnectionState() {
         monitorJob?.cancel()
+        findJob?.cancel()
+        patternJob?.cancel()
+        _patternTesting.value = false
         _showMode.value = false
         _connected.value = null
         _info.value = null
@@ -384,7 +472,18 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
 
     // ── 기기 정보 / 배터리 / 연결 상태 감시 ───────────────────────
 
-    /** 연결 직후 정보를 읽고, 이후 5초마다 연결을 확인하며 30초마다 배터리를 다시 읽는다 */
+    /**
+     * 연결 직후 정보를 읽고, SDK 의 연결 상태 이벤트로 끊김을 바로 알아챈다.
+     * 이벤트를 놓친 경우를 대비해 30초마다 연결을 한 번 더 확인하고 배터리도 다시 읽는다.
+     */
+    /** 연결이 끊긴 것을 알아챘을 때 (어느 경로로 알았는지 로그로 남긴다) */
+    private fun onConnectionLost(device: Device, via: String) {
+        if (_connected.value?.mac != device.mac) return
+        Log.d(TAG, "connection lost: ${device.mac} (via $via)")
+        _message.value = Loc.str(R.string.ble_view_model_6, device.name ?: device.mac)
+        clearConnectionState()
+    }
+
     private fun startMonitoring(device: Device) {
         monitorJob?.cancel()
         _broadcasting.value = true
@@ -393,18 +492,27 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
             refreshInfo()
             readMode(device)
             readBattery(device)
-            var elapsed = 0L
+            launch {
+                LSBluetooth.observeConnectionStates()
+                    .map { it[device.mac] }
+                    // 지난 연결의 '끊김' 상태가 남아 있을 수 있으니 연결(중) 상태를 본 뒤의 끊김만 센다.
+                    // 목록에서 사라진 것(null)도 끊김으로 본다: 앱이 직접 끊으면 SDK 가 기기 정보를 지워 목록에서 빠질 수 있다.
+                    .dropWhile { it == null || it is ConnectionState.Disconnected }
+                    .first { it == null || it is ConnectionState.Disconnected }
+                onConnectionLost(device, "state flow")
+            }
+            launch {
+                // 상대 앱(Music) 해제 알림으로 이 앱이 연결을 끊었으면 바로 정리한다
+                com.efxcreator.data.DeviceDisconnectSync.peerDisconnects.first { it.equals(device.mac, ignoreCase = true) }
+                onConnectionLost(device, "peer disconnect")
+            }
             while (true) {
-                delay(5_000L)
-                elapsed += 5_000L
+                delay(MONITOR_FALLBACK_MS)
                 if (!hasPermissions() || !device.isConnected()) {
-                    if (_connected.value?.mac == device.mac) {
-                        _message.value = Loc.str(R.string.ble_view_model_6, device.name ?: device.mac)
-                        clearConnectionState()
-                    }
+                    onConnectionLost(device, "fallback poll")
                     break
                 }
-                if (elapsed % 30_000L == 0L) readBattery(device)
+                readBattery(device)
             }
         }
     }
@@ -493,22 +601,39 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ── 단발 이펙트 effectIndex ──────────────────────────────
+
+    /**
+     * 응원봉은 직전과 20바이트가 같은 프레임을 무시한다. SDK 는 단발 전송(FIND, 색 미리보기, 패턴 테스트, Seek/재개 재전송)과
+     * 타임라인 프레임 모두 effectIndex 를 그대로 보내므로(bypass), 앱이 보낼 때마다 1..255 로 바꿔 같은 이펙트도 다시 시작되게 한다.
+     * 타임라인 프레임도 [loadTimeline] 에서 같은 순번을 쓴다.
+     */
+    private val effectIndexCounter = AtomicInteger(0)
+
+    private fun nextEffectIndex(): Int = effectIndexCounter.updateAndGet { (it % 255) + 1 }
+
+    private fun LSEffectPayload.withNextEffectIndex(): LSEffectPayload = copy(effectIndex = nextEffectIndex())
+
     // ── 기기 관리: FIND / 그룹 배정 ──────────────────────────────
 
     /** 연결한 기기를 찾을 수 있게 3초간 흰색을 빠르게 깜빡인 뒤 켜 둔다 */
+    private var findJob: Job? = null
+
     fun sendFind() {
         val device = connectedOrNull() ?: return
-        viewModelScope.launch {
+        // 여러 번 누르면 앞의 3초 타이머가 남아 나중 깜빡임을 중간에 ON 으로 덮어썼다: 앞의 것을 취소한다
+        findJob?.cancel()
+        findJob = viewModelScope.launch {
             val white = Colors.WHITE
             val blink = LSEffectPayload(
                 effectType = EffectType.BLINK, color = white, backgroundColor = LsColor(0, 0, 0),
                 period = 3, spf = 100, fade = 100, randomColor = 1, randomDelay = 0,
                 duration = 0, effectIndex = 0
             )
-            device.sendEffect(blink)
+            device.sendEffect(blink.withNextEffectIndex())
             delay(3_000L)
             if (_connected.value?.mac == device.mac && hasPermissions()) {
-                device.sendEffect(blink.copy(effectType = EffectType.ON, period = 0, randomColor = 0))
+                device.sendEffect(blink.copy(effectType = EffectType.ON, period = 0, randomColor = 0).withNextEffectIndex())
             }
         }
     }
@@ -537,7 +662,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
                 val c = previewPending ?: break
                 previewPending = null
                 val device = connectedOrNull() ?: break
-                device.sendEffect(solidPayload(EffectType.ON, c.first, c.second, c.third))
+                device.sendEffect(solidPayload(EffectType.ON, c.first, c.second, c.third).withNextEffectIndex())
                 delay(80L)
             }
         }
@@ -548,7 +673,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         previewPending = null
         previewJob?.cancel()
         val device = connectedOrNull() ?: return
-        device.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0))
+        device.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0).withNextEffectIndex())
     }
 
     // ── 패턴(이펙트 라이브러리) 디바이스 테스트 ────────────────────
@@ -576,11 +701,11 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
                 do {
                     for ((payload, ms) in steps) {
                         if (connectedOrNull() == null) return@launch
-                        device.sendEffect(payload)
+                        device.sendEffect(payload.withNextEffectIndex())
                         delay(ms.coerceAtLeast(10L))
                     }
                 } while (loop)
-                device.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0))
+                device.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0).withNextEffectIndex())
             } finally {
                 _patternTesting.value = false
             }
@@ -591,7 +716,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         patternJob?.cancel()
         patternJob = null
         _patternTesting.value = false
-        connectedOrNull()?.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0))
+        connectedOrNull()?.sendEffect(solidPayload(EffectType.OFF, 0, 0, 0).withNextEffectIndex())
     }
 
     fun setBroadcasting(enabled: Boolean) {
@@ -678,8 +803,9 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadTimeline(frames: List<Pair<Long, ByteArray>>) {
         val device = connectedOrNull() ?: return
-        loadedFrames = frames
-        val ok = device.playTimeline(frames)
+        val stamped = com.efxcreator.model.EfxDurations.stampEffectIndex(frames) { nextEffectIndex() }
+        loadedFrames = stamped
+        val ok = device.playTimeline(stamped)
         timelinePaused = false
         Log.d(TAG, "loadTimeline: frames=${frames.size} ok=$ok")
     }
@@ -716,7 +842,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         val frame = loadedFrames?.lastOrNull { it.first <= positionMs }?.second
         val payload = frame?.let { runCatching { LSEffectPayload.fromByteArray(it) }.getOrNull() }
             ?: LSEffectPayload.Effects.off()
-        val sent = device.sendEffect(payload)
+        val sent = device.sendEffect(payload.withNextEffectIndex())
         // 1초 이내 후진 / 10초 이내 전진은 SDK 가 프레임 위치를 다시 계산하지 않으므로 먼 위치 → 실제 위치로 강제 재계산
         device.updatePlaybackPosition(positionMs + FORCE_RESYNC_OFFSET_MS)
         device.updatePlaybackPosition(positionMs)
@@ -766,7 +892,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         val frame = loadedFrames?.lastOrNull { it.first <= positionMs }?.second ?: return false
         val payload = runCatching { LSEffectPayload.fromByteArray(frame) }.getOrNull() ?: return false
         // SDK 타임라인 프레임과 같은 규칙: 프레임 사이에 LED 가 꺼지지 않도록 duration=0
-        return device.sendEffect(payload.copy(duration = 0))
+        return device.sendEffect(payload.copy(duration = 0).withNextEffectIndex())
     }
 
     private fun ByteArray.hex(): String = joinToString(" ") { "%02X".format(it) }

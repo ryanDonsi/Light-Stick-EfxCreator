@@ -73,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -254,7 +255,9 @@ fun EfxTabletEditorScreen(
             }
         }
     }
-    LaunchedEffect(Unit) {
+    // 재생 중일 때만 위치를 갱신한다 (일시정지 중에는 위치가 바뀌지 않으므로 돌 필요가 없다)
+    LaunchedEffect(player.isPlaying) {
+        if (!player.isPlaying) return@LaunchedEffect
         while (isActive) {
             player.tick()
             delay(16)
@@ -574,7 +577,7 @@ fun EfxTabletEditorScreen(
                                     multiTimes = multiTimes + t
                                 }
                             },
-                            onEntriesMove = { idxs, delta -> multiTimes = editVm.moveTimelineEntries(idxs, delta) },
+                            onEntriesMove = { idxs, delta -> multiTimes = editVm.moveTimelineEntries(idxs, delta, durationMs) },
                             dropPreviewMs = dropPreviewMs,
                             snapToBeats = snapToBeats,
                             showBeats = showBeats,
@@ -592,11 +595,11 @@ fun EfxTabletEditorScreen(
                                 pendingSelectTs = newMs
                                 val moved = entries.getOrNull(index) ?: return@TimelineView
                                 // 옮긴 자리에 이펙트가 있으면 지우지 않고 서로 자리를 바꾼다
-                                editVm.moveTimelineEntries(listOf(index), newMs - moved.timestampMs)
+                                editVm.moveTimelineEntries(listOf(index), newMs - moved.timestampMs, durationMs)
                             },
                             onEntryResize = { index, left, edgeMs ->
                                 // 끝을 끌어 길이를 바꾼다. 겹치는 이펙트는 덮어쓰고, 바뀐 이펙트는 선택을 이어 간다
-                                editVm.resizeTimelineEntry(index, left, edgeMs)?.let { pendingSelectTs = it }
+                                editVm.resizeTimelineEntry(index, left, edgeMs, durationMs)?.let { pendingSelectTs = it }
                             },
                             onBoundsChanged = { timelineBounds = it }
                         )
@@ -1335,10 +1338,17 @@ private fun PreviewPanel(
     onNext: () -> Unit,
     onSeek: (Long) -> Unit
 ) {
-    val position = player.positionMs   // 이 컴포저블만 재생 위치에 따라 다시 그려진다
-    val led = LedSimulator.stateAt(entries, position)
-    val current = entries.getOrNull(LedSimulator.indexAt(entries, position))
-    val section = analysis?.sections?.firstOrNull { position >= it.startMs && position < it.endMs }
+    // 재생 위치는 매 프레임 바뀐다. 패널 전체가 아니라 LED 아이콘과 재생 바만 매 프레임 다시 그리고,
+    // 현재 이펙트 이름과 구간은 값이 바뀔 때만 다시 그린다.
+    val current by remember(entries) {
+        derivedStateOf { entries.getOrNull(LedSimulator.indexAt(entries, player.positionMs)) }
+    }
+    val section by remember(analysis) {
+        derivedStateOf {
+            val position = player.positionMs
+            analysis?.sections?.firstOrNull { position >= it.startMs && position < it.endMs }
+        }
+    }
     val canPlay = player.isReady
 
     Row(
@@ -1350,7 +1360,7 @@ private fun PreviewPanel(
     ) {
         // 왼쪽: LED 아이콘 + 현재 이펙트 / 섹션
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(PREVIEW_ICON_SIZE)) {
-            LedPreview(color = led, modifier = Modifier.width(PREVIEW_ICON_SIZE))
+            LivePreviewLed(player, entries, Modifier.width(PREVIEW_ICON_SIZE))
             Spacer(Modifier.height(4.dp))
             Text(
                 text = current?.payload?.effectType?.name ?: "—",
@@ -1381,7 +1391,7 @@ private fun PreviewPanel(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            PlayerSeekBar(currentPosition = position, duration = durationMs, onSeekTo = onSeek)
+            LiveSeekBar(player, durationMs, onSeek)
             Spacer(Modifier.height(6.dp))
             PlayerButtons(
                 isPlaying = player.isPlaying,
@@ -1639,4 +1649,16 @@ private fun shareBeatCheckFiles(context: android.content.Context, files: List<ja
     } catch (e: Exception) {
         android.util.Log.e("EfxTabletEditor", "Error sharing beat-check files", e)
     }
+}
+
+/** 재생 위치에 따라 매 프레임 바뀌는 LED 미리보기. 위치를 여기서 읽어 이 아이콘만 다시 그려진다 */
+@Composable
+private fun LivePreviewLed(player: MusicPlayerController, entries: List<EfxEntry>, modifier: Modifier = Modifier) {
+    LedPreview(color = LedSimulator.stateAt(entries, player.positionMs), modifier = modifier)
+}
+
+/** 재생 바. 위치를 여기서 읽어 이 바만 다시 그려진다 */
+@Composable
+private fun LiveSeekBar(player: MusicPlayerController, durationMs: Long, onSeek: (Long) -> Unit) {
+    PlayerSeekBar(currentPosition = player.positionMs, duration = durationMs, onSeekTo = onSeek)
 }

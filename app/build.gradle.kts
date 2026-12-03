@@ -12,8 +12,9 @@ android {
         applicationId = "com.efxcreator"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0"
+        // 설치된 앱이 어떤 빌드인지 구분할 수 있게 배포할 때마다 올린다
+        versionCode = 2
+        versionName = "1.1"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -74,14 +75,14 @@ android {
         // 경고를 에러로 처리하지 않음
         warningsAsErrors = false
 
-        // 조용한 모드
-        quiet = true
+        // 경고를 숨기지 않는다 (빌드는 멈추지 않지만 lint 결과에서 확인할 수 있게)
+        quiet = false
     }
 }
 
 dependencies {
     // ⭐ LightStick SDK (AAR 파일)
-    implementation(files("libs/lightstick-sdk-2.200.0.aar"))
+    implementation(files("libs/lightstick-sdk-2.200.3.aar"))
 
     // AndroidX Core
     implementation(libs.androidx.core.ktx)
@@ -111,6 +112,9 @@ dependencies {
 
     // DocumentFile (SAF)
     implementation(libs.androidx.documentfile)
+
+    // Unit tests (JVM): 저장/타임라인 계산 로직
+    testImplementation(libs.junit)
 
     // Debug
     debugImplementation(libs.androidx.compose.ui.tooling)

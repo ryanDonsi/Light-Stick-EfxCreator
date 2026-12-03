@@ -340,7 +340,6 @@ fun DeviceManageMenu(bleVm: BleViewModel, modifier: Modifier = Modifier) {
     val otaProgress by bleVm.otaProgress.collectAsState()
     val otaCheck by bleVm.otaCheck.collectAsState()
     val autoConnectDevices by bleVm.autoConnectDevices.collectAsState()
-    val showMode by bleVm.showMode.collectAsState()
 
     var showInfo by remember { mutableStateOf(false) }
     var showFind by remember { mutableStateOf(false) }
@@ -405,22 +404,13 @@ fun DeviceManageMenu(bleVm: BleViewModel, modifier: Modifier = Modifier) {
             enabled = groupAllowed,
             onClick = { showGroup = true }
         )
-        // 공연 제어(FF0A, 펌웨어 2.200+): 항상 보이지만 미지원 기기는 경고 후 막는다
+        // 어플리케이션 제어 해제(FF0A SHOW_EXIT, 펌웨어 2.200+): 항상 보이지만 미지원 기기는 경고 후 막는다
         HorizontalDivider()
-        ListItem(
-            headlineContent = { Text(Loc.str(R.string.label_show_mode), style = MaterialTheme.typography.titleSmall) },
-            supportingContent = { Text(Loc.str(R.string.show_mode_desc), style = MaterialTheme.typography.bodySmall) },
-            trailingContent = {
-                Switch(
-                    checked = showMode,
-                    enabled = !otaRunning,
-                    onCheckedChange = { enabled ->
-                        if (bleVm.isControlSupported()) bleVm.toggleShowMode(enabled)
-                        else showControlUnsupported = true
-                    }
-                )
-            },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        MenuRow(
+            label = Loc.str(R.string.label_release_app_control),
+            description = Loc.str(R.string.release_app_control_desc),
+            enabled = !otaRunning,
+            onClick = { if (bleVm.isControlSupported()) bleVm.releaseAppControl() else showControlUnsupported = true }
         )
         HorizontalDivider()
         // 복구 불가 동작이라 확인 다이얼로그를 거친다. 미지원 기기는 그 전에 경고 후 막는다

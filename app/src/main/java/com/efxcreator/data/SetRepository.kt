@@ -43,7 +43,7 @@ class SetRepository(context: Context) {
     @Synchronized
     private fun save(store: Store) {
         try {
-            file.writeText(gson.toJson(store))
+            file.writeTextAtomically(gson.toJson(store))
         } catch (e: Exception) {
             Log.e(TAG, "Error saving user sets", e)
         }

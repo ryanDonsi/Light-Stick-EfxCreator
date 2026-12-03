@@ -54,8 +54,12 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
     private var autoGenJob: Job? = null
 
     companion object {
-        /** 동시에 만들 곡 수 (Light-Stick-Music 과 같게 3개) */
-        private const val PARALLEL_COUNT = 3
+        /**
+         * 동시에 만들 곡 수 (Light-Stick-Music 과 같게 최대 3개).
+         * 곡마다 분석용 PCM 을 통째로 메모리에 올리므로(4분 곡 약 40MB, 최대 10분 약 100MB) 힙이 작은 기기에서는 줄인다.
+         */
+        private val PARALLEL_COUNT: Int =
+            (Runtime.getRuntime().maxMemory() / (160L * 1024 * 1024)).toInt().coerceIn(1, 3)
 
         private const val TAG = "EfxListViewModel"
     }
@@ -63,14 +67,12 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
     init {
         Log.d(TAG, "EfxListViewModel initialized")
         loadProjects()
-        // 디버그: 저장된 파일 목록 출력
-        repository.debugListFiles()
     }
 
     fun loadProjects() {
         viewModelScope.launch {
             Log.d(TAG, "Loading projects...")
-            val loadedProjects = repository.loadProjectsMetadata()
+            val loadedProjects = withContext(Dispatchers.IO) { repository.loadProjectsMetadata() }
             _projects.value = loadedProjects
             Log.d(TAG, "Loaded ${loadedProjects.size} projects")
 
@@ -81,25 +83,32 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun createNewProject(): String {
+    /** 빈 곡을 만들어 IO 스레드에서 저장한 뒤, 저장이 끝나면 메인 스레드에서 [onCreated] 를 부른다 */
+    fun createNewProject(onCreated: (projectId: String) -> Unit) {
         val newMetadata = EfxProjectMetadata(
             name = "New EFX ${_projects.value.size + 1}"
         )
 
         Log.d(TAG, "Creating new project: ${newMetadata.name} (${newMetadata.id})")
 
-        // 빈 EFX 생성 및 저장
-        val newEfx = repository.createNewEfx()
-        repository.saveEfx(newMetadata.id, newEfx)
-
-        // 메타데이터 저장
-        repository.saveProjectMetadata(newMetadata)
-
-        // 즉시 리로드
-        loadProjects()
-
-        Log.d(TAG, "Project created successfully")
-        return newMetadata.id
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    // 빈 EFX 생성 및 저장
+                    repository.saveEfx(newMetadata.id, repository.createNewEfx())
+                    // 메타데이터 저장
+                    repository.saveProjectMetadata(newMetadata)
+                }
+                Log.d(TAG, "Project created successfully")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 편집 화면이 "파일을 찾을 수 없음" 을 알린다
+                Log.e(TAG, "Failed to create project ${newMetadata.id}", e)
+            }
+            loadProjects()
+            onCreated(newMetadata.id)
+        }
     }
 
     /**
@@ -210,7 +219,10 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
     fun deleteProject(projectId: String) {
         viewModelScope.launch {
             Log.d(TAG, "Deleting project: $projectId")
-            repository.deleteProject(projectId)
+            withContext(Dispatchers.IO) {
+                runCatching { repository.deleteProject(projectId) }
+                    .onFailure { Log.e(TAG, "Delete failed: $projectId", it) }
+            }
             loadProjects()
         }
     }
@@ -220,7 +232,11 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
         if (projectIds.isEmpty()) return
         viewModelScope.launch {
             Log.d(TAG, "Deleting ${projectIds.size} projects")
-            projectIds.forEach { repository.deleteProject(it) }
+            withContext(Dispatchers.IO) {
+                projectIds.forEach { id ->
+                    runCatching { repository.deleteProject(id) }.onFailure { Log.e(TAG, "Delete failed: $id", it) }
+                }
+            }
             loadProjects()
         }
     }
@@ -247,23 +263,30 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
      * @param sourceFile 소스 파일
      * @param destinationUri 목적지 URI
      */
-    fun saveExportedFile(sourceFile: File, destinationUri: Uri) {
+    fun saveExportedFile(sourceFile: File, destinationUri: Uri, onResult: (error: String?) -> Unit = {}) {
         viewModelScope.launch {
-            try {
-                context.contentResolver.openOutputStream(destinationUri)?.use { outputStream ->
-                    sourceFile.inputStream().use { inputStream ->
-                        inputStream.copyTo(outputStream)
+            // 복사가 끝난 뒤에 결과를 알린다 (예전에는 복사 전에 "저장했습니다"가 뜨고 실패는 로그로만 남았다)
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    val out = context.contentResolver.openOutputStream(destinationUri)
+                        ?: throw java.io.IOException("cannot open $destinationUri")
+                    out.use { outputStream ->
+                        sourceFile.inputStream().use { inputStream -> inputStream.copyTo(outputStream) }
                     }
+                    Log.d(TAG, "File saved successfully to: $destinationUri")
+                    null
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error saving file", e)
+                    e.message ?: e.javaClass.simpleName
                 }
-                Log.d(TAG, "File saved successfully to: $destinationUri")
-            } catch (e: Exception) {
-                Log.e(TAG, "Error saving file", e)
             }
+            onResult(error)
         }
     }
 
     /** 곡 카드에 보이는 정보 (이펙트 개수, 음악 ID) */
-    data class SongInfo(val entryCount: Int, val musicId: Int)
+    /** [durationMs]: 분석 결과에 저장된 곡 길이 (분석 전이면 null) */
+    data class SongInfo(val entryCount: Int, val musicId: Int, val durationMs: Long? = null)
 
     // .efx 를 매번 파싱하지 않도록 파일이 바뀔 때까지 결과를 보관한다 (파일 수정 시각+크기가 같으면 그대로 쓴다)
     private val infoCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, SongInfo>>()
@@ -271,7 +294,7 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
     /** 파일이 바뀌었는지 알아보는 값. 파일 상태만 조회하므로 메인 스레드에서 불러도 가볍다 */
     fun efxStamp(projectId: String): Long {
         val f = repository.getEfxFile(projectId)
-        return f.lastModified() * 31 + f.length()
+        return (f.lastModified() * 31 + f.length()) * 31 + repository.analysisStamp(projectId)
     }
 
     /** 캐시된 값 (없거나 파일이 바뀌었으면 null). 메인 스레드에서 불러도 가볍다 */
@@ -283,7 +306,10 @@ class EfxListViewModel(application: Application) : AndroidViewModel(application)
         cachedSongInfo(projectId)?.let { return it }
         val stamp = efxStamp(projectId)
         val efx = repository.loadEfx(projectId)
-        val info = SongInfo(efx?.body?.entries?.size ?: 0, efx?.header?.musicId ?: 0)
+        val info = SongInfo(
+            efx?.body?.entries?.size ?: 0, efx?.header?.musicId ?: 0,
+            repository.loadAnalysisDurationMs(projectId)
+        )
         infoCache[projectId] = stamp to info
         return info
     }

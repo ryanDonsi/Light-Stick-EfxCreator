@@ -28,7 +28,7 @@ class PatternRepository(context: Context) {
     @Synchronized
     fun save(patterns: List<EffectPattern>) {
         try {
-            file.writeText(gson.toJson(patterns))
+            file.writeTextAtomically(gson.toJson(patterns))
         } catch (e: Exception) {
             Log.e(TAG, "Error saving patterns", e)
         }
