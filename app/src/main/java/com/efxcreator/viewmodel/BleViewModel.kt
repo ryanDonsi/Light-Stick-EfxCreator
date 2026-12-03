@@ -174,6 +174,15 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
      * 이번 실행에서 사용자가 직접 해제한 기기는 이어받지 않고, SDK 복원이 다시 붙여 놓았으면 끊는다.
      */
     fun refreshSystemConnection() {
+        // 백그라운드에 있는 동안 끊겼으면(예: Music 에서 해제) 연결 표시를 바로 정리한다. 감시 코루틴은 백그라운드에서
+        // 늦게 돌 수 있어서, 화면에 돌아오는 순간 SDK 의 실제 연결 상태로 한 번 더 맞춘다.
+        _connected.value?.let { device ->
+            val alive = hasPermissions() && runCatching { device.isConnected() }.getOrDefault(false)
+            if (!alive) {
+                Log.d(TAG, "onStart: ${device.mac} no longer connected, clearing")
+                onConnectionLost(device, "onStart check")
+            }
+        }
         if (_connected.value != null || adoptJob?.isActive == true || !hasPermissions()) return
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         if (btManager?.adapter?.isEnabled != true) return
@@ -466,6 +475,14 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
      * 연결 직후 정보를 읽고, SDK 의 연결 상태 이벤트로 끊김을 바로 알아챈다.
      * 이벤트를 놓친 경우를 대비해 30초마다 연결을 한 번 더 확인하고 배터리도 다시 읽는다.
      */
+    /** 연결이 끊긴 것을 알아챘을 때 (어느 경로로 알았는지 로그로 남긴다) */
+    private fun onConnectionLost(device: Device, via: String) {
+        if (_connected.value?.mac != device.mac) return
+        Log.d(TAG, "connection lost: ${device.mac} (via $via)")
+        _message.value = Loc.str(R.string.ble_view_model_6, device.name ?: device.mac)
+        clearConnectionState()
+    }
+
     private fun startMonitoring(device: Device) {
         monitorJob?.cancel()
         _broadcasting.value = true
@@ -474,24 +491,23 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
             refreshInfo()
             readMode(device)
             readBattery(device)
-            fun lost() {
-                if (_connected.value?.mac == device.mac) {
-                    _message.value = Loc.str(R.string.ble_view_model_6, device.name ?: device.mac)
-                    clearConnectionState()
-                }
-            }
             launch {
                 LSBluetooth.observeConnectionStates()
                     .mapNotNull { it[device.mac] }
                     // 지난 연결의 '끊김' 상태가 남아 있을 수 있으니 연결(중) 상태를 본 뒤의 끊김만 센다
                     .dropWhile { it is ConnectionState.Disconnected }
                     .first { it is ConnectionState.Disconnected }
-                lost()
+                onConnectionLost(device, "state flow")
+            }
+            launch {
+                // 상대 앱(Music) 해제 알림으로 이 앱이 연결을 끊었으면 바로 정리한다
+                com.efxcreator.data.DeviceDisconnectSync.peerDisconnects.first { it.equals(device.mac, ignoreCase = true) }
+                onConnectionLost(device, "peer disconnect")
             }
             while (true) {
                 delay(MONITOR_FALLBACK_MS)
                 if (!hasPermissions() || !device.isConnected()) {
-                    lost()
+                    onConnectionLost(device, "fallback poll")
                     break
                 }
                 readBattery(device)

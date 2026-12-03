@@ -46,6 +46,12 @@ object DeviceDisconnectSync {
      */
     val userDisconnectedMacs: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
 
+    /** 상대 앱 해제 알림으로 이 앱이 끊은 MAC. BleViewModel 이 받아 화면 연결 상태를 바로 정리한다 */
+    val peerDisconnects = kotlinx.coroutines.flow.MutableSharedFlow<String>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
+    )
+
     /** 사용자가 직접 연결을 해제했을 때 상대 앱에 알린다 */
     fun notifyDisconnected(context: Context, mac: String) {
         runCatching {
@@ -102,7 +108,8 @@ class PeerDisconnectReceiver : BroadcastReceiver() {
                 Log.d(tag, "disconnecting $mac by peer request")
                 device.stopTimeline()
                 device.disconnect()
-                // 화면 상태는 BleViewModel 의 연결 감시(5초 주기)가 끊긴 것을 알아채고 정리한다
+                // 화면 연결 상태는 BleViewModel 이 이 알림을 받아 바로 정리한다
+                DeviceDisconnectSync.peerDisconnects.tryEmit(device.mac)
             } else {
                 val key = LSBluetooth.observeConnectionStates().value.keys.firstOrNull { it.equals(mac, ignoreCase = true) }
                 if (key != null && LSBluetooth.observeConnectionStates().value[key] is ConnectionState.Connecting) {
