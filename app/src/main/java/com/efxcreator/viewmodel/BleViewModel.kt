@@ -124,6 +124,13 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
     private var connectJob: Job? = null
     private var autoConnectJob: Job? = null
 
+    /**
+     * 이번 실행에서 사용자가 직접 연결을 해제한 기기. 자동 연결·스캔 중 자동 연결·다른 앱 연결 이어받기에서 뺀다
+     * (해제 직후 화면 복귀나 스캔 때문에 곧바로 다시 붙어 "해제가 안 된다"로 보이는 것을 막는다).
+     * 사용자가 그 기기를 직접 다시 연결하면 지운다. 앱을 새로 켜면 비어 있으므로 다음 실행 때는 다시 자동 연결된다.
+     */
+    private val userDisconnectedMacs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     companion object {
         private const val TAG = "BleViewModel"
         private const val BROADCASTING_RETRIES = 2
@@ -167,6 +174,8 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * 앱이 화면에 돌아올 때 호출한다: 연결된 기기가 없는데 다른 앱(Light-Stick-Music 등)이 연결해 둔 응원봉이 있으면 이어받는다.
      * SDK 의 시스템 연결 복원을 다시 돌리고, 연결이 끝날 때까지 잠시(최대 약 6초) 확인한다.
+     * 이어받을 기기가 없으면 자동 연결을 다시 시도한다 (앱보다 응원봉을 늦게 켠 경우).
+     * 이번 실행에서 사용자가 직접 해제한 기기는 이어받지 않고, SDK 복원이 다시 붙여 놓았으면 끊는다.
      */
     fun refreshSystemConnection() {
         if (_connected.value != null || adoptJob?.isActive == true || !hasPermissions()) return
@@ -177,7 +186,12 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
             repeat(12) {
                 delay(500L)
                 if (_connected.value != null) return@launch
-                val found = runCatching { LSBluetooth.connectedDevices().firstOrNull() }.getOrNull()
+                val devices = runCatching { LSBluetooth.connectedDevices() }.getOrDefault(emptyList())
+                devices.filter { it.mac in userDisconnectedMacs }.forEach {
+                    Log.d(TAG, "restore re-attached user-disconnected device, releasing: ${it.mac}")
+                    runCatching { it.disconnect() }
+                }
+                val found = devices.firstOrNull { it.mac !in userDisconnectedMacs }
                 if (found != null) {
                     Log.d(TAG, "adopted system-connected device: ${found.mac}")
                     _connected.value = found
@@ -185,6 +199,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
             }
+            if (_connected.value == null) tryAutoConnect()
         }
     }
 
@@ -205,21 +220,37 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun tryAutoConnect() {
         if (_connected.value != null || autoConnectJob?.isActive == true) return
-        val targets = _autoConnectDevices.value
-        if (targets.isEmpty() || !hasPermissions()) return
+        val targets = _autoConnectDevices.value.filter { it.first !in userDisconnectedMacs }
+        if (targets.isEmpty() || !hasPermissions() || _connectingMac.value != null) return
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         if (btManager?.adapter?.isEnabled != true) return
 
         autoConnectJob = viewModelScope.launch {
             for ((mac, name) in targets) {
                 if (_connected.value != null) break
-                val device = runCatching { LSBluetooth.bondedDevices().firstOrNull { it.mac == mac } }.getOrNull()
-                    ?: Device(mac, name, null)
+                // 이름은 SDK 이름 필터(…LS/GL/RL)에 쓰이므로, 본딩 정보에 이름이 없으면 저장해 둔 이름을 넣는다
+                val bonded = runCatching { LSBluetooth.bondedDevices().firstOrNull { it.mac == mac } }.getOrNull()
+                val device = when {
+                    bonded == null -> Device(mac, name, null)
+                    bonded.name.isNullOrBlank() -> bonded.copy(name = name)
+                    else -> bonded
+                }
                 val result = CompletableDeferred<Boolean>()
                 _connectingMac.value = mac
                 Log.d(TAG, "autoConnect: $mac")
-                device.connect(onConnected = { result.complete(true) }, onFailed = { result.complete(false) })
-                val ok = withTimeoutOrNull(AUTO_CONNECT_TIMEOUT_MS) { result.await() } ?: false
+                device.connect(
+                    onConnected = { result.complete(true) },
+                    onFailed = { e -> Log.w(TAG, "autoConnect failed: $mac ${e.message}"); result.complete(false) }
+                )
+                val ok = try {
+                    withTimeoutOrNull(AUTO_CONNECT_TIMEOUT_MS) { result.await() }
+                        ?: false.also { Log.w(TAG, "autoConnect timeout: $mac") }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // 사용자가 해제를 눌러 자동 연결을 멈췄다: 진행 중인 연결도 취소해서 연결이 남지 않게 한다
+                    if (_connectingMac.value == mac) _connectingMac.value = null
+                    runCatching { device.disconnect() }
+                    throw e
+                }
                 _connectingMac.value = null
                 if (!ok) {
                     runCatching { device.disconnect() }
@@ -274,6 +305,15 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
             LSBluetooth.startScan(SCAN_SECONDS) { device ->
                 // 콜백이 어느 스레드에서 오든 확인과 추가를 한 번에 해서 같은 기기가 두 번 들어가거나 빠지지 않게 한다
                 _found.update { list -> if (list.any { it.mac == device.mac }) list else list + device }
+                // 자동 연결로 등록된 기기가 스캔에 잡히면 바로 연결한다 (이번 실행에서 사용자가 직접 끊은 기기는 제외)
+                if (isAutoConnect(device.mac) && device.mac !in userDisconnectedMacs) {
+                    viewModelScope.launch {
+                        if (_connected.value == null && _connectingMac.value == null && autoConnectJob?.isActive != true) {
+                            Log.d(TAG, "autoConnect on scan: ${device.mac}")
+                            connectInternal(device, userInitiated = false)
+                        }
+                    }
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "startScan failed", e)
@@ -294,7 +334,12 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         _scanning.value = false
     }
 
-    fun connect(device: Device) {
+    /** 사용자가 목록에서 기기를 골라 연결한다 */
+    fun connect(device: Device) = connectInternal(device, userInitiated = true)
+
+    private fun connectInternal(device: Device, userInitiated: Boolean) {
+        // 사용자가 직접 다시 연결하면 '직접 해제한 기기' 표시를 지운다
+        if (userInitiated) userDisconnectedMacs.remove(device.mac)
         if (!hasPermissions()) {
             _message.value = Loc.str(R.string.device_ui_2)
             return
@@ -327,6 +372,10 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnect() {
         val device = _connected.value ?: return
+        // 직접 해제한 기기는 이번 실행 동안 자동으로 다시 붙이지 않는다. 진행 중인 자동 연결·이어받기도 멈춘다
+        userDisconnectedMacs += device.mac
+        autoConnectJob?.cancel()
+        adoptJob?.cancel()
         // 공연 모드를 켠 상태면 해제를 먼저 보낸다. 연결이 끊긴 뒤에는 FF0A 를 쓸 수 없고 공연 모드는 재부팅까지 남는다.
         val exitSent = sendShowExitIfNeeded(device)
         // 끊은 뒤에 알린다: 사용자가 직접 해제한 것이므로 같은 기기를 쥐고 있는 다른 앱(Music)에도 알린다
