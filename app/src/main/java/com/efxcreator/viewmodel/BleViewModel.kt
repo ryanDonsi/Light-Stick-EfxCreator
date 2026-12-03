@@ -37,7 +37,6 @@ import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
 import com.lightstick.device.ConnectionState
 import kotlinx.coroutines.launch
 import com.efxcreator.EfxCreatorApplication
