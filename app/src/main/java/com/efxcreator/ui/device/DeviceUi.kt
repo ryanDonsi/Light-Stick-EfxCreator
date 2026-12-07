@@ -42,6 +42,7 @@ import kotlinx.coroutines.isActive
 import com.lightstick.types.GroupPalette
 import kotlin.math.roundToInt
 import com.efxcreator.R
+import com.efxcreator.core.OtaFileCheck
 import com.efxcreator.core.Loc
 
 /**
@@ -495,7 +496,15 @@ fun DeviceManageMenu(bleVm: BleViewModel, modifier: Modifier = Modifier) {
     }
     otaCheck?.let { check ->
         val name = device.name ?: device.mac
-        if (check.fileVersion != null && !check.updateAvailable) {
+        val issue = check.issue
+        if (issue != null) {
+            // 이 기기에 맞지 않는 파일 (규격 v2.3 §4.9.7: 중계기·리피터 파일 혼동은 기기가 막지 않는다)
+            AlertDialog(
+                onDismissRequest = { bleVm.clearOtaCheck() },
+                text = { Text(otaIssueText(issue)) },
+                confirmButton = { TextButton(onClick = { bleVm.clearOtaCheck() }) { Text(Loc.str(R.string.efx_edit_screen_19)) } }
+            )
+        } else if (check.fileVersion != null && !check.updateAvailable) {
             AlertDialog(
                 onDismissRequest = { bleVm.clearOtaCheck() },
                 text = { Text(Loc.str(R.string.device_ui_23, name, check.deviceVersion)) },
@@ -505,9 +514,8 @@ fun DeviceManageMenu(bleVm: BleViewModel, modifier: Modifier = Modifier) {
             AlertDialog(
                 onDismissRequest = { bleVm.clearOtaCheck() },
                 text = {
-                    Text(
-                        Loc.str(R.string.device_ui_25, name, check.deviceVersion.ifEmpty { "-" }, check.fileVersion ?: Loc.str(R.string.device_ui_24))
-                    )
+                    val text = Loc.str(R.string.device_ui_25, name, check.deviceVersion.ifEmpty { "-" }, check.fileVersion ?: Loc.str(R.string.device_ui_24))
+                    Text(if (check.targetUnverified) Loc.str(R.string.ota_target_unverified) + "\n\n" + text else text)
                 },
                 confirmButton = { TextButton(onClick = { bleVm.startOta() }) { Text(Loc.str(R.string.efx_edit_screen_19)) } },
                 dismissButton = { TextButton(onClick = { bleVm.clearOtaCheck() }) { Text(Loc.str(R.string.efx_edit_screen_16)) } }
@@ -850,4 +858,20 @@ private fun BleCommandSettingsCard(device: Device?) {
             }
         }
     }
+}
+
+/** OTA 파일 검사에서 막힌 이유를 사용자 문구로 */
+private fun otaIssueText(issue: OtaFileCheck.Issue): String = when (issue) {
+    OtaFileCheck.Issue.NotRelayImage -> Loc.str(R.string.ota_issue_not_relay_image)
+    OtaFileCheck.Issue.RelayImageForWand -> Loc.str(R.string.ota_issue_relay_image_for_wand)
+    is OtaFileCheck.Issue.TargetMismatch ->
+        Loc.str(R.string.ota_issue_target_mismatch, otaTargetText(issue.file), otaTargetText(issue.device))
+    is OtaFileCheck.Issue.NameVersionMismatch ->
+        Loc.str(R.string.ota_issue_name_version_mismatch, issue.name, issue.image)
+}
+
+private fun otaTargetText(target: OtaFileCheck.Target): String = when (target) {
+    OtaFileCheck.Target.RL -> Loc.str(R.string.ota_target_rl)
+    OtaFileCheck.Target.RP -> Loc.str(R.string.ota_target_rp)
+    OtaFileCheck.Target.WAND -> Loc.str(R.string.ota_target_wand)
 }

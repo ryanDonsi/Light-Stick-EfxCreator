@@ -698,4 +698,12 @@
     <string name="system_off_confirm_title">关机</string>
     <string name="system_off_confirm_text">信号范围内所有应援棒的电源都会关闭。\n已关闭的应援棒无法通过应用重新开启,必须按应援棒上的按键手动开启。\n\n确定要关机吗?</string>
     <string name="system_off_confirm_ok">关机</string>
+    <string name="ota_issue_not_relay_image">不是中继器/中转器固件文件（已签名 .bin）。\n可能是应援棒文件或错误的文件。</string>
+    <string name="ota_issue_relay_image_for_wand">这是中继器/中转器固件文件。\n不能用于应援棒。</string>
+    <string name="ota_issue_target_mismatch">此文件适用于%1$s。\n当前连接的设备是%2$s。</string>
+    <string name="ota_issue_name_version_mismatch">文件名中的版本（%1$s）与固件镜像版本（%2$s）不一致。\n请检查文件。</string>
+    <string name="ota_target_unverified">文件名中没有 RL/RP，无法确认目标设备。\n请确认没有混用中继器和中转器的文件。</string>
+    <string name="ota_target_rl">中继器（RL）</string>
+    <string name="ota_target_rp">中转器（RP）</string>
+    <string name="ota_target_wand">应援棒</string>
 </resources>

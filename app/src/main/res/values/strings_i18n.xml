@@ -698,4 +698,12 @@
     <string name="system_off_confirm_title">전원 끄기</string>
     <string name="system_off_confirm_text">신호가 닿는 모든 응원봉의 전원이 꺼집니다.\n꺼진 응원봉은 앱에서 다시 켤 수 없고, 응원봉의 버튼으로 직접 켜야 합니다.\n\n전원을 끌까요?</string>
     <string name="system_off_confirm_ok">전원 끄기</string>
+    <string name="ota_issue_not_relay_image">중계기·리피터용 펌웨어 파일(서명된 .bin)이 아닙니다.\n응원봉용 파일이거나 잘못된 파일입니다.</string>
+    <string name="ota_issue_relay_image_for_wand">중계기·리피터용 펌웨어 파일입니다.\n응원봉에는 올릴 수 없습니다.</string>
+    <string name="ota_issue_target_mismatch">%1$s용 파일입니다.\n연결된 기기는 %2$s입니다.</string>
+    <string name="ota_issue_name_version_mismatch">파일 이름의 버전(%1$s)과 펌웨어 이미지의 버전(%2$s)이 다릅니다.\n파일을 확인해 주세요.</string>
+    <string name="ota_target_unverified">파일 이름에 RL/RP가 없어 대상 기기를 확인할 수 없습니다.\n중계기·리피터 파일을 바꿔 올리지 않았는지 확인해 주세요.</string>
+    <string name="ota_target_rl">중계기(RL)</string>
+    <string name="ota_target_rp">리피터(RP)</string>
+    <string name="ota_target_wand">응원봉</string>
 </resources>

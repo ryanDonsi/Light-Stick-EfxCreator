@@ -698,4 +698,12 @@
     <string name="system_off_confirm_title">電源オフ</string>
     <string name="system_off_confirm_text">信号が届くすべての応援棒の電源が切れます。\n電源が切れた応援棒はアプリから再度オンにできず、応援棒のボタンで直接オンにする必要があります。\n\n電源を切りますか?</string>
     <string name="system_off_confirm_ok">電源オフ</string>
+    <string name="ota_issue_not_relay_image">中継器・リピーター用のファームウェアファイル(署名済み .bin)ではありません。\nペンライト用のファイルか、誤ったファイルです。</string>
+    <string name="ota_issue_relay_image_for_wand">中継器・リピーター用のファームウェアファイルです。\nペンライトには書き込めません。</string>
+    <string name="ota_issue_target_mismatch">%1$s用のファイルです。\n接続中の機器は%2$sです。</string>
+    <string name="ota_issue_name_version_mismatch">ファイル名のバージョン(%1$s)とファームウェアイメージのバージョン(%2$s)が異なります。\nファイルを確認してください。</string>
+    <string name="ota_target_unverified">ファイル名に RL/RP がないため、対象機器を確認できません。\n中継器とリピーターのファイルを取り違えていないか確認してください。</string>
+    <string name="ota_target_rl">中継器(RL)</string>
+    <string name="ota_target_rp">リピーター(RP)</string>
+    <string name="ota_target_wand">ペンライト</string>
 </resources>

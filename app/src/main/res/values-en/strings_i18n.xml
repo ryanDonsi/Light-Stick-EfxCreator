@@ -698,4 +698,12 @@
     <string name="system_off_confirm_title">Power off</string>
     <string name="system_off_confirm_text">Every light stick in range will be powered off.\nA powered-off light stick cannot be turned on from the app; it has to be turned on with its button.\n\nPower off?</string>
     <string name="system_off_confirm_ok">Power off</string>
+    <string name="ota_issue_not_relay_image">This is not a relay/repeater firmware file (signed .bin).\nIt may be a light stick file or a wrong file.</string>
+    <string name="ota_issue_relay_image_for_wand">This is a relay/repeater firmware file.\nIt cannot be installed on a light stick.</string>
+    <string name="ota_issue_target_mismatch">This file is for %1$s.\nThe connected device is %2$s.</string>
+    <string name="ota_issue_name_version_mismatch">The version in the file name (%1$s) differs from the firmware image version (%2$s).\nPlease check the file.</string>
+    <string name="ota_target_unverified">The file name has no RL/RP, so the target device cannot be checked.\nMake sure you did not mix up relay and repeater files.</string>
+    <string name="ota_target_rl">a relay (RL)</string>
+    <string name="ota_target_rp">a repeater (RP)</string>
+    <string name="ota_target_wand">a light stick</string>
 </resources>
