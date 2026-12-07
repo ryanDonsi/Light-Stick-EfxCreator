@@ -82,7 +82,9 @@ android {
 
 dependencies {
     // ⭐ LightStick SDK (AAR 파일)
-    implementation(files("libs/lightstick-sdk-2.200.4.aar"))
+    implementation(files("libs/lightstick-sdk-2.300.0.aar"))
+    // SDK 2.300.0 의 릴레이/중계기 SMP OTA 에 필요 (SDK 는 compileOnly 로 참조)
+    implementation("no.nordicsemi.android:mcumgr-ble:2.2.1")
 
     // AndroidX Core
     implementation(libs.androidx.core.ktx)
