@@ -281,7 +281,14 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         _message.value = null
     }
 
+    /** 사용자가 '디바이스 연결'에서 스캔을 시작한다 */
     fun startScan() {
+        // 사용자가 직접 연결하려고 스캔하는 것이므로, 앞서 (이 앱이나 Music 에서) 직접 해제한 기기도 다시 자동 연결 대상으로 돌린다.
+        // 이 표시는 화면 복귀·앱 시작 때 저절로 다시 붙는 것만 막기 위한 것이다.
+        if (userDisconnectedMacs.isNotEmpty()) {
+            Log.d(TAG, "startScan: clear user-disconnected marks ${userDisconnectedMacs.toList()}")
+            userDisconnectedMacs.clear()
+        }
         if (!hasPermissions()) {
             _message.value = Loc.str(R.string.device_ui_2)
             return
