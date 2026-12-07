@@ -2,6 +2,7 @@ package com.efxcreator.viewmodel
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.efxcreator.data.PatternRepository
 import com.efxcreator.data.PreferencesManager
 import com.efxcreator.model.BuiltInPatterns
@@ -12,6 +13,9 @@ import com.efxcreator.music.sets.PaletteSet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /** 이펙트 세트 / 팔레트 세트 관리 (내장 + 사용자) 와 마지막 선택 기억 */
@@ -42,9 +46,20 @@ class SetsViewModel(application: Application) : AndroidViewModel(application) {
     fun rememberSongPalette(projectId: String, paletteSetId: String?) =
         prefs.setSongPaletteSetId(projectId, paletteSetId.orEmpty())
 
-    private fun reload() {
-        _effectSets.value = repository.allEffectSets()
-        _paletteSets.value = repository.allPaletteSets()
+    // 세트 파일 읽기/쓰기는 IO 스레드에서 한 번에 하나씩 한다
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val ioSerial = Dispatchers.IO.limitedParallelism(1)
+
+    /** [change] 를 IO 스레드에서 저장하고 목록을 다시 읽는다 */
+    private fun mutate(change: () -> Unit) {
+        viewModelScope.launch {
+            val (effects, palettes) = withContext(ioSerial) {
+                change()
+                repository.allEffectSets() to repository.allPaletteSets()
+            }
+            _effectSets.value = effects
+            _paletteSets.value = palettes
+        }
     }
 
     // ── 이펙트 세트 ─────────────────────────────────────────
@@ -52,14 +67,12 @@ class SetsViewModel(application: Application) : AndroidViewModel(application) {
     fun newEffectSetId(): String = UUID.randomUUID().toString()
 
     fun saveEffectSet(set: EffectRuleSet) {
-        repository.upsertEffectSet(set.copy(builtIn = false))
-        reload()
+        mutate { repository.upsertEffectSet(set.copy(builtIn = false)) }
     }
 
     fun deleteEffectSet(id: String) {
-        repository.deleteEffectSet(id)
         if (prefs.lastEffectSetId == id) prefs.lastEffectSetId = ""
-        reload()
+        mutate { repository.deleteEffectSet(id) }
     }
 
     // ── 팔레트 세트 ─────────────────────────────────────────
@@ -67,14 +80,12 @@ class SetsViewModel(application: Application) : AndroidViewModel(application) {
     fun newPaletteSetId(): String = UUID.randomUUID().toString()
 
     fun savePaletteSet(set: PaletteSet) {
-        repository.upsertPaletteSet(set.copy(builtIn = false))
-        reload()
+        mutate { repository.upsertPaletteSet(set.copy(builtIn = false)) }
     }
 
     fun deletePaletteSet(id: String) {
-        repository.deletePaletteSet(id)
         if (prefs.lastPaletteSetId == id) prefs.lastPaletteSetId = ""
-        reload()
+        mutate { repository.deletePaletteSet(id) }
     }
 
     // ── 선택 ────────────────────────────────────────────────

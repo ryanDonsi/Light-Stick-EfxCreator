@@ -22,6 +22,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -293,6 +297,78 @@ private class DragHolder {
  * 제스처: 위쪽(눈금/섹션/파형) 탭·드래그 = 재생 위치 이동, 이펙트 레인의 블록 탭 = 선택,
  * 블록 드래그 = 시간 이동(스냅), 레인의 빈 곳 드래그 = 좌우 스크롤, 두 손가락 핀치 = 줌.
  */
+/** 같은 이펙트 목록(같은 객체)과 곡 길이면 블록 목록을 다시 만들지 않는다. 끌기 애니메이션과 그리기가 매 프레임 부른다. */
+private class BlocksCache {
+    private var entries: List<EfxEntry>? = null
+    private var duration = -1L
+    private var blocks: List<TimelineBlock> = emptyList()
+
+    fun get(list: List<EfxEntry>, durationMs: Long): List<TimelineBlock> {
+        if (list !== entries || durationMs != duration) {
+            entries = list
+            duration = durationMs
+            blocks = TimelineMath.blocks(list, durationMs)
+        }
+        return blocks
+    }
+}
+
+/**
+ * 끌기 애니메이션이 매 프레임 쓰는 버퍼. 블록 수가 바뀔 때만 배열을 새로 만들고,
+ * 이동 미리보기는 대상·스냅한 이동량이 같으면 다시 계산하지 않는다. (상태가 아니라 바꿔도 다시 구성되지 않는다)
+ */
+private class StepBuffers {
+    var start = FloatArray(0)
+    var end = FloatArray(0)
+    var fast = BooleanArray(0)
+    var previewEntries: List<EfxEntry>? = null
+    var previewIdxs: List<Int>? = null
+    var previewDelta = Long.MIN_VALUE
+    var preview: EfxMoves.Result? = null
+}
+
+/**
+ * 화면에 보이는 범위의 파형을 Path 하나로 만들어 둔다. 보이는 범위·확대·파형이 그대로면 다시 만들지 않는다.
+ * 바탕 레이어는 이 Path 를 "재생 전" 색으로, 플레이헤드 레이어는 재생한 부분만 잘라 "재생됨" 색으로 그린다.
+ */
+private class WavePathCache {
+    private var keyWave: List<Float>? = null
+    private var key: List<Float> = emptyList()
+    private var path: Path? = null
+
+    fun update(wf: List<Float>?, hopMs: Float, startMs: Float, pxPerMs: Float, w: Float, waveMid: Float, waveH: Float): Path? {
+        // 파형 목록은 내용 비교가 비싸므로 같은 객체인지만 본다
+        val k = listOf(hopMs, startMs, pxPerMs, w, waveMid, waveH)
+        if (wf === keyWave && k == key) return path
+        keyWave = wf
+        key = k
+        if (wf.isNullOrEmpty()) { path = null; return null }
+        val p = Path()
+        var px = 0f
+        while (px < w) {
+            val ms = startMs + px / pxPerMs
+            if (ms >= 0f) {
+                val i0 = (ms / hopMs).toInt()
+                val i1 = ((ms + 2f / pxPerMs) / hopMs).toInt()
+                var amp = 0f
+                var i = i0
+                while (i <= i1 && i < wf.size && i <= i0 + 64) {
+                    if (wf[i] > amp) amp = wf[i]
+                    i++
+                }
+                if (i0 < wf.size) {
+                    val h = amp.coerceIn(0f, 1f).pow(0.6f) * waveH * 0.46f
+                    p.moveTo(px, waveMid - h)
+                    p.lineTo(px, waveMid + h)
+                }
+            }
+            px += 2f
+        }
+        path = p
+        return p
+    }
+}
+
 @Composable
 fun TimelineView(
     state: TimelineState,
@@ -332,6 +408,11 @@ fun TimelineView(
     }
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
+    val waveCache = remember { WavePathCache() }
+    // 매 프레임 블록 목록·이동 미리보기를 새로 만들지 않도록 보관한다 (그리기용과 제스처/애니메이션용은 따로 둔다)
+    val drawBlocks = remember { BlocksCache() }
+    val gestureBlocks = remember { BlocksCache() }
+    val previewBlocks = remember { BlocksCache() }
 
     // 색은 Material 컬러 롤에서 가져온다 (구간 색은 데이터 구분용이라 SectionColors 유지)
     val cs = MaterialTheme.colorScheme
@@ -422,7 +503,7 @@ fun TimelineView(
         val ms = state.msAtX(x).toLong()
         val idx = LedSimulator.indexAt(list, ms)
         if (idx < 0) return -1
-        val end = TimelineMath.blocks(list, currentDuration)[idx].endMs
+        val end = gestureBlocks.get(list, currentDuration)[idx].endMs
         return if (ms <= end) idx else -1
     }
 
@@ -432,11 +513,20 @@ fun TimelineView(
         val list = currentEntries
         if (selectModeState || idx !in list.indices || !EfxResize.resizable(list[idx])) return null
         if (y < laneTop || y > laneTop + laneH) return null
-        val b = TimelineMath.blocks(list, currentDuration)[idx]
-        val dl = abs(x - state.xOfMs(b.startMs.toFloat()))
-        val dr = abs(x - state.xOfMs(b.endMs.toFloat()))
-        if (min(dl, dr) > hit) return null
-        return idx to (dl < dr)
+        val b = gestureBlocks.get(list, currentDuration)[idx]
+        val x0 = state.xOfMs(b.startMs.toFloat())
+        val x1 = state.xOfMs(b.endMs.toFloat())
+        // 블록 안쪽으로는 폭의 1/4 까지만 핸들로 본다. 예전에는 양쪽 28dp 씩이라 56dp 보다 좁은 블록은
+        // 전체가 핸들 영역이 되어 옮기거나 다시 탭할 수 없었다. 블록 바깥쪽은 그대로 넉넉하게 잡는다.
+        val inner = min(hit, (x1 - x0) / 4f)
+        val onLeft = x >= x0 - hit && x <= x0 + inner
+        val onRight = x >= x1 - inner && x <= x1 + hit
+        return when {
+            onLeft && onRight -> idx to (abs(x - x0) < abs(x - x1))
+            onLeft -> idx to true
+            onRight -> idx to false
+            else -> null
+        }
     }
 
     fun snapMs(ms: Long): Long {
@@ -447,6 +537,7 @@ fun TimelineView(
     // ── 이펙트 이동 애니메이션: 끌고 있는 블록은 손가락을 부드럽게 따라가고, 이웃은 자리를 비켜 미끄러지며,
     //    놓으면 정해진 자리로 스르륵 가서 정렬된다. 블록마다 "지금 보이는 위치"가 목표 위치로 다가간다.
     val anim = remember { BlockAnim() }
+    val step = remember { StepBuffers() }
     var animTick by remember { mutableIntStateOf(0) }
     var settling by remember { mutableStateOf(false) }
     val animActive = dragIndex >= 0 || settling
@@ -454,19 +545,34 @@ fun TimelineView(
     /** 한 프레임 진행. 아직 움직이는 블록이 있으면 true */
     fun stepAnimation(dtMs: Float): Boolean {
         if (anim.freeze) return true
-        val blocks0 = TimelineMath.blocks(currentEntries, currentDuration)
+        val blocks0 = gestureBlocks.get(currentEntries, currentDuration)
         val n = blocks0.size
         if (anim.curStart.size != n) anim.snapTo(blocks0)
-        val tStart = FloatArray(n) { blocks0[it].startMs.toFloat() }
-        val tEnd = FloatArray(n) { blocks0[it].endMs.toFloat() }
-        val fast = BooleanArray(n)
+        if (step.start.size != n) {
+            step.start = FloatArray(n); step.end = FloatArray(n); step.fast = BooleanArray(n)
+        }
+        val tStart = step.start
+        val tEnd = step.end
+        val fast = step.fast
+        for (i in 0 until n) {
+            tStart[i] = blocks0[i].startMs.toFloat()
+            tEnd[i] = blocks0[i].endMs.toFloat()
+            fast[i] = false
+        }
         if (dragIndex in 0 until n && (drag.mode == DragMode.MOVE || drag.mode == DragMode.GROUP)) {
             val idxs: List<Int> =
                 if (drag.mode == DragMode.GROUP) (selectedIndicesState + dragIndex).toList() else listOf(dragIndex)
             val newMs = snapMs(drag.originMs + dragDeltaMs.toLong())
-            val pv = EfxMoves.preview(currentEntries, idxs, newMs - drag.originMs, currentDuration)
+            val delta = newMs - drag.originMs
+            if (step.previewEntries !== currentEntries || step.previewIdxs != idxs || step.previewDelta != delta) {
+                step.previewEntries = currentEntries
+                step.previewIdxs = idxs
+                step.previewDelta = delta
+                step.preview = EfxMoves.preview(currentEntries, idxs, delta, currentDuration)
+            }
+            val pv = step.preview
             if (pv != null && pv.origins.size == n) {
-                val pb = TimelineMath.blocks(pv.entries, currentDuration)
+                val pb = previewBlocks.get(pv.entries, currentDuration)
                 var gs = Float.MAX_VALUE
                 var ge = -Float.MAX_VALUE
                 pb.forEachIndexed { j, b ->
@@ -611,7 +717,7 @@ fun TimelineView(
                     onDragStart = { o ->
                         val handle = if (o.y >= laneTop) handleAt(o.x, o.y) else null
                         if (handle != null) {
-                            val b = TimelineMath.blocks(currentEntries, currentDuration)[handle.first]
+                            val b = gestureBlocks.get(currentEntries, currentDuration)[handle.first]
                             val edge = if (handle.second) b.startMs else b.endMs
                             drag.mode = DragMode.RESIZE
                             resizeIndex = handle.first
@@ -653,8 +759,12 @@ fun TimelineView(
                             DragMode.MOVE, DragMode.GROUP -> dragDeltaMs += amount.x / state.pxPerMs
                             DragMode.MARQUEE -> marqueeB = state.msAtX(change.position.x)
                             DragMode.RESIZE -> {
-                                resizeEdgeMs = snapMs((state.msAtX(change.position.x) + resizeGrabMs).toLong())
-                                resizePreview = EfxResize.resize(currentEntries, resizeIndex, resizeLeft, resizeEdgeMs, currentDuration)
+                                val edge = snapMs((state.msAtX(change.position.x) + resizeGrabMs).toLong())
+                                // 스냅 때문에 끝 위치가 그대로면 미리보기를 다시 만들지 않는다
+                                if (edge != resizeEdgeMs || resizePreview == null) {
+                                    resizeEdgeMs = edge
+                                    resizePreview = EfxResize.resize(currentEntries, resizeIndex, resizeLeft, resizeEdgeMs, currentDuration)
+                                }
                             }
                             DragMode.NONE -> Unit
                         }
@@ -686,7 +796,7 @@ fun TimelineView(
                         if (drag.mode == DragMode.MARQUEE && marqueeA >= 0f) {
                             val lo = minOf(marqueeA, marqueeB).toLong()
                             val hi = maxOf(marqueeA, marqueeB).toLong()
-                            val picked = TimelineMath.blocks(currentEntries, currentDuration)
+                            val picked = gestureBlocks.get(currentEntries, currentDuration)
                                 .filter { it.endMs >= lo && it.startMs <= hi }
                                 .map { it.index }.toSet()
                             onSelectionChangeState(picked)
@@ -710,12 +820,55 @@ fun TimelineView(
                     }
                 )
             }
+            // 재생 위치에 따라 바뀌는 것(플레이헤드, 재생한 파형 색)만 따로 그린다. 아래 graphicsLayer 덕분에
+            // 재생 중 매 프레임 이 부분만 다시 그리고, 블록·파형·비트가 담긴 바탕 레이어는 그대로 재사용한다.
+            .drawWithContent {
+                drawContent()
+                val w = size.width
+                val position = positionProvider()
+                val waveMid = waveTop + waveH / 2f
+                val wf = analysis?.waveform
+                if (analysis != null && !wf.isNullOrEmpty()) {
+                    val playedX = ((position - state.viewStartMs) * state.pxPerMs).coerceIn(0f, w)
+                    if (playedX > 0f) {
+                        val path = waveCache.update(
+                            wf, analysis.waveformHopMs.toFloat(), state.viewStartMs, state.pxPerMs, w, waveMid, waveH
+                        )
+                        if (path != null) clipRect(right = playedX + 1f) { drawPath(path, wavePlayed, style = Stroke(width = 2f)) }
+                    }
+                }
+
+                // ── 플레이헤드 ────────────────────────────────────────
+                val px = (position - state.viewStartMs) * state.pxPerMs
+                if (px in 0f..w) {
+                    drawLine(playheadColor, Offset(px, 0f), Offset(px, laneTop + laneH), strokeWidth = 2f)
+                    drawCircle(playheadColor, radius = 6f, center = Offset(px, 6f))
+
+                    // 선택한(재생) 위치의 시각을 세로선 옆 박스로 보여 준다. 예: 0:09.7
+                    val label = textMeasurer.measure(
+                        TimelineMath.formatTime(position, withTenths = true),
+                        TextStyle(fontSize = 11.sp, color = cs.onTertiary)
+                    )
+                    val padX = 6f
+                    val padY = 3f
+                    val boxW = label.size.width + padX * 2
+                    val boxH = label.size.height + padY * 2
+                    // 기본은 선 오른쪽, 화면 오른쪽 끝에 닿으면 왼쪽에 둔다
+                    val boxX = if (px + 6f + boxW <= w) px + 6f else px - 6f - boxW
+                    val boxY = rulerH + 4f
+                    drawRoundRect(
+                        playheadColor, Offset(boxX, boxY), Size(boxW, boxH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
+                    )
+                    drawText(label, topLeft = Offset(boxX + padX, boxY + padY))
+                }
+            }
+            .graphicsLayer {}
     ) {
         val w = size.width
         val startMs = state.viewStartMs
         val pxPerMs = state.pxPerMs
         val endMs = startMs + w / pxPerMs
-        val position = positionProvider()
 
         fun xOf(ms: Float) = (ms - startMs) * pxPerMs
 
@@ -790,29 +943,9 @@ fun TimelineView(
         val waveMid = waveTop + waveH / 2f
         val wf = analysis?.waveform
         if (analysis != null && !wf.isNullOrEmpty()) {
-            val hop = analysis.waveformHopMs.toFloat()
-            var px = 0f
-            while (px < w) {
-                val ms = startMs + px / pxPerMs
-                if (ms >= 0f) {
-                    val i0 = (ms / hop).toInt()
-                    val i1 = ((ms + 2f / pxPerMs) / hop).toInt()
-                    var amp = 0f
-                    var i = i0
-                    while (i <= i1 && i < wf.size && i <= i0 + 64) {
-                        if (wf[i] > amp) amp = wf[i]
-                        i++
-                    }
-                    if (i0 < wf.size) {
-                        val h = amp.coerceIn(0f, 1f).pow(0.6f) * waveH * 0.46f
-                        drawLine(
-                            if (ms <= position) wavePlayed else waveUnplayed,
-                            Offset(px, waveMid - h), Offset(px, waveMid + h), strokeWidth = 2f
-                        )
-                    }
-                }
-                px += 2f
-            }
+            // 재생한 부분의 색은 플레이헤드 레이어가 덧칠한다 (여기서 재생 위치를 읽으면 매 프레임 전체를 다시 그리게 된다)
+            waveCache.update(wf, analysis.waveformHopMs.toFloat(), startMs, pxPerMs, w, waveMid, waveH)
+                ?.let { drawPath(it, waveUnplayed, style = Stroke(width = 2f)) }
         } else {
             drawLabel(
                 textMeasurer, emptyHint, 16f, waveMid - 8f,
@@ -838,7 +971,7 @@ fun TimelineView(
         val preview = resizePreview
         val drawEntries = preview?.entries ?: entries
         val pickedIndex = if (preview != null) preview.index else selectedIndex
-        val blocks = TimelineMath.blocks(drawEntries, durationMs)
+        val blocks = drawBlocks.get(drawEntries, durationMs)
         val animOk = preview == null && anim.curStart.size == blocks.size
         var handleL = Float.NaN
         var handleR = Float.NaN
@@ -945,29 +1078,5 @@ fun TimelineView(
             )
         }
 
-        // ── 플레이헤드 ────────────────────────────────────────
-        val px = xOf(position.toFloat())
-        if (px in 0f..w) {
-            drawLine(playheadColor, Offset(px, 0f), Offset(px, laneTop + laneH), strokeWidth = 2f)
-            drawCircle(playheadColor, radius = 6f, center = Offset(px, 6f))
-
-            // 선택한(재생) 위치의 시각을 세로선 옆 박스로 보여 준다. 예: 0:09.7
-            val label = textMeasurer.measure(
-                TimelineMath.formatTime(position, withTenths = true),
-                TextStyle(fontSize = 11.sp, color = cs.onTertiary)
-            )
-            val padX = 6f
-            val padY = 3f
-            val boxW = label.size.width + padX * 2
-            val boxH = label.size.height + padY * 2
-            // 기본은 선 오른쪽, 화면 오른쪽 끝에 닿으면 왼쪽에 둔다
-            val boxX = if (px + 6f + boxW <= w) px + 6f else px - 6f - boxW
-            val boxY = rulerH + 4f
-            drawRoundRect(
-                playheadColor, Offset(boxX, boxY), Size(boxW, boxH),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
-            )
-            drawText(label, topLeft = Offset(boxX + padX, boxY + padY))
-        }
     }
 }

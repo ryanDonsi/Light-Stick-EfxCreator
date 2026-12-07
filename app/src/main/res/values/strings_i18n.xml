@@ -687,8 +687,10 @@
     <string name="ble_stats_line">대기 %1$d · 피크 %2$d · 실행 %3$d · 치환 %4$d</string>
     <string name="ble_stats_dropped">드롭(유실) %1$d</string>
     <string name="ble_stats_reset">통계 초기화</string>
-    <string name="label_show_mode">공연 모드</string>
-    <string name="show_mode_desc">신호가 닿는 모든 응원봉의 버튼 입력을 제한 (전원 버튼 제외)</string>
+    <string name="label_release_app_control">어플리케이션 제어 해제</string>
+    <string name="release_app_control_desc">신호가 닿는 모든 응원봉의 앱 제어 상태를 해제하고 버튼 입력을 다시 허용</string>
+    <string name="release_app_control_done">어플리케이션 제어 해제를 보냈습니다</string>
+    <string name="release_app_control_failed">어플리케이션 제어 해제를 보내지 못했습니다</string>
     <string name="label_system_off">SYSTEM OFF</string>
     <string name="system_off_desc">신호가 닿는 모든 응원봉의 전원을 끔 (앱에서 다시 켤 수 없음)</string>
     <string name="control_unsupported_title">지원하지 않는 기능</string>

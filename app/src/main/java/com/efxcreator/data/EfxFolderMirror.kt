@@ -28,6 +28,12 @@ class EfxFolderMirror(private val context: Context) {
         private const val TAG = "EfxFolderMirror"
         private const val MIME = "application/octet-stream"
 
+        /**
+         * 사본 쓰기/지우기를 한 번에 하나씩 하게 한다. 저장, 자동 생성(병렬), 전체 동기화 스레드가 같은 파일을
+         * 동시에 쓰거나, 한쪽이 지우는 동안 다른 쪽이 쓰면 사본이 깨지거나 엉뚱한 위치에 남았다.
+         */
+        private val lock = Any()
+
         /** 파일/폴더 이름에 쓸 수 없는 문자를 바꾼다 */
         fun safeName(name: String, fallback: String): String {
             val cleaned = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trimEnd('.')
@@ -54,7 +60,7 @@ class EfxFolderMirror(private val context: Context) {
     }
 
     /** 이 곡의 사본을 현재 이름/공연에 맞는 위치에 만든다 (이미 있으면 덮어쓴다) */
-    fun sync(projectId: String) = syncOne(projectId, null, null, null)
+    fun sync(projectId: String, metas: List<EfxProjectMetadata>? = null) = synchronized(lock) { syncOne(projectId, null, metas, null) }
 
     private fun syncOne(
         projectId: String,
@@ -103,7 +109,7 @@ class EfxFolderMirror(private val context: Context) {
     }
 
     /** 이 곡의 사본을 지운다 (곡 삭제 시) */
-    fun remove(projectId: String) {
+    fun remove(projectId: String): Unit = synchronized(lock) {
         try {
             val previous = spf.getString(projectId, null) ?: return
             resolveRoot()?.let { deleteCopy(it, previous) }
@@ -118,7 +124,8 @@ class EfxFolderMirror(private val context: Context) {
         val root = resolveRoot() ?: return
         val metas = EfxRepository(context).loadProjectsMetadata()
         val shows = ShowRepository(context).load()
-        metas.forEach { syncOne(it.id, root, metas, shows) }
+        // 곡마다 잠가서, 전체 동기화 도중에도 사용자의 저장이 오래 기다리지 않게 한다
+        metas.forEach { synchronized(lock) { syncOne(it.id, root, metas, shows) } }
     }
 
     private fun toast(resId: Int) {
@@ -144,7 +151,8 @@ class EfxFolderMirror(private val context: Context) {
         when (root) {
             is Root.Path -> {
                 val dir = File(root.dir, folderName).also { it.mkdirs() }
-                source.copyTo(File(dir, fileName), overwrite = true)
+                // 임시 파일에 복사한 뒤 바꿔치기해 반쯤 쓰인 사본이 남지 않게 한다
+                File(dir, fileName).writeAtomically { out -> source.inputStream().use { it.copyTo(out) } }
             }
             is Root.Tree -> {
                 val dir = root.dir.findFile(folderName)?.takeIf { it.isDirectory }

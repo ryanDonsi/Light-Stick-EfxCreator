@@ -30,9 +30,13 @@ class ShowViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) { projectIds.forEach { mirror.sync(it) } }
     }
 
+    // 저장은 IO 스레드에서 하되 한 번에 하나씩, 요청한 순서대로 한다 (나중 상태가 먼저 쓰인 상태를 덮어쓰지 않게)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val saveDispatcher = Dispatchers.IO.limitedParallelism(1)
+
     private fun commit(list: List<Show>) {
-        repository.save(list)
         _shows.value = list
+        viewModelScope.launch(saveDispatcher) { repository.save(list) }
     }
 
     /** @return 새 공연의 id */

@@ -50,6 +50,9 @@ import com.efxcreator.ui.editor.PlayerSeekBar
 import com.efxcreator.R
 import com.efxcreator.data.EfxFolderSetup
 import com.efxcreator.core.Loc
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 
 /** 어느 공연에도 속하지 않은 곡을 모아 보여 주는 가상 공연의 id */
 private const val UNASSIGNED_ID = "__unassigned__"
@@ -227,9 +230,11 @@ fun EfxListScreen(
             dismissButton = {
                 TextButton(onClick = {
                     showCreateDialog = false
-                    val newProjectId = viewModel.createNewProject()
-                    selectedShow?.let { showViewModel.addSong(it.id, newProjectId) }
-                    onNavigateToEdit(newProjectId)
+                    val targetShowId = selectedShow?.id
+                    viewModel.createNewProject { newProjectId ->
+                        targetShowId?.let { showViewModel.addSong(it, newProjectId) }
+                        onNavigateToEdit(newProjectId)
+                    }
                 }) {
                     Text(Loc.str(R.string.efx_list_screen_6))
                 }
@@ -419,11 +424,13 @@ fun EfxListScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AppIcon(size = 36.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Text("GLOWSYNC Pro")
-                    }
+                    // GLOWSYNC PRO 로고(네온 G + LOWSYNC + PRO 배지 + 레벨미터), 앱 아이콘 + 글자 대신
+                    Image(
+                        painter = painterResource(id = R.drawable.logo_glowsync_pro),
+                        contentDescription = "GLOWSYNC Pro",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.height(40.dp)
+                    )
                 },
                 actions = {
                     // 디바이스 연결 정보: 미연결이면 연결 팝업, 연결 중이면 관리 팝업
@@ -619,6 +626,7 @@ fun EfxListScreen(
                                     onTogglePlay = { previewScope.launch { preview.toggle(project.id) } },
                                     entryCount = songInfo?.entryCount ?: 0,
                                     musicId = songInfo?.musicId ?: 0,
+                                    knownDurationMs = songInfo?.durationMs,
                                     onEdit = {
                                         preview.handOffTo(project.id)
                                         onNavigateToEdit(project.id)
@@ -629,8 +637,8 @@ fun EfxListScreen(
                                     onShare = { projectId, projectName ->
                                         viewModel.prepareExportFile(projectId, projectName)
                                     },
-                                    onFileSaved = { sourceFile, destinationUri ->
-                                        viewModel.saveExportedFile(sourceFile, destinationUri)
+                                    onFileSaved = { sourceFile, destinationUri, onResult ->
+                                        viewModel.saveExportedFile(sourceFile, destinationUri, onResult)
                                     },
                                     onDelete = {
                                         viewModel.deleteProject(project.id)
@@ -760,10 +768,13 @@ fun EfxProjectCard(
     onTogglePlay: () -> Unit = {},
     entryCount: Int,
     musicId: Int,
+    /** 전체 재생 시간 (분석 결과에 저장된 길이). 곡 정보 캐시에서 온다 */
+    knownDurationMs: Long? = null,
     onEdit: () -> Unit,
     onSave: (String, String) -> File,
     onShare: (String, String) -> File,
-    onFileSaved: (File, android.net.Uri) -> Unit,
+    /** 내보낼 파일을 고른 위치에 복사한다. 끝나면 오류 메시지(성공이면 null)로 콜백을 부른다 */
+    onFileSaved: (File, android.net.Uri, (String?) -> Unit) -> Unit,
     onDelete: () -> Unit,
     onMove: (() -> Unit)? = null,
     selectionMode: Boolean = false,
@@ -775,12 +786,6 @@ fun EfxProjectCard(
     var showMenu by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var tempFileToSave by remember { mutableStateOf<File?>(null) }
-    // 전체 재생 시간 (분석 결과에 저장된 길이)
-    val knownDurationMs by produceState<Long?>(null, project.id) {
-        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { com.efxcreator.data.EfxRepository(context.applicationContext).loadAnalysis(project.id)?.durationMs }.getOrNull()
-        }
-    }
 
     // 파일 저장 위치 선택 런처
     val saveFileLauncher = rememberLauncherForActivityResult(
@@ -788,12 +793,13 @@ fun EfxProjectCard(
     ) { uri ->
         uri?.let {
             tempFileToSave?.let { sourceFile ->
-                onFileSaved(sourceFile, it)
-                Toast.makeText(
-                    context,
-                    Loc.str(R.string.efx_list_screen_30),
-                    Toast.LENGTH_SHORT
-                ).show()
+                onFileSaved(sourceFile, it) { error ->
+                    Toast.makeText(
+                        context,
+                        if (error == null) Loc.str(R.string.efx_list_screen_30) else Loc.str(R.string.efx_edit_view_model_10, error),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
                 tempFileToSave = null
             }
         }
@@ -827,11 +833,7 @@ fun EfxProjectCard(
                 SongArt(musicUriString = project.musicUriString, size = 64.dp) {
                     // 재생 중이면 현재 이펙트 이름과 LED 색을 앨범 아트 위에 실시간으로 보여 준다 (Light-Stick-Music 과 같은 배지)
                     if (preview != null && preview.activeId == project.id && preview.player.isPlaying) {
-                        EffectOverlayBadge(
-                            entries = preview.entries,
-                            positionMs = preview.player.positionMs,
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp)
-                        )
+                        LiveEffectBadge(preview, Modifier.align(Alignment.BottomEnd).padding(2.dp))
                     }
                 }
                 Spacer(Modifier.width(16.dp))
@@ -876,10 +878,10 @@ fun EfxProjectCard(
             if (preview != null) {
                 val active = preview.activeId == project.id
                 val total = if (active && preview.player.durationMs > 0) preview.player.durationMs else (knownDurationMs ?: 0L)
-                PlayerSeekBar(
-                    currentPosition = if (active) preview.player.positionMs else 0L,
+                CardSeekBar(
+                    preview = preview,
+                    active = active,
                     duration = total,
-                    onSeekTo = { if (active) preview.seekTo(it) },
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = 108.dp)
@@ -1080,4 +1082,21 @@ private fun BulkDeleteButtons(
             )
         ) { Text(Loc.str(R.string.bulk_delete_selected, checkedCount)) }
     }
+}
+
+/** 재생 중인 곡 카드의 이펙트 배지. 재생 위치를 여기서 읽어 카드 전체가 아니라 배지만 다시 그려진다 */
+@Composable
+private fun LiveEffectBadge(preview: SongPreviewState, modifier: Modifier = Modifier) {
+    EffectOverlayBadge(entries = preview.entries, positionMs = preview.player.positionMs, modifier = modifier)
+}
+
+/** 곡 카드의 재생 바. 재생 위치를 여기서 읽어 이 바만 다시 그려진다 */
+@Composable
+private fun CardSeekBar(preview: SongPreviewState, active: Boolean, duration: Long, modifier: Modifier = Modifier) {
+    PlayerSeekBar(
+        currentPosition = if (active) preview.player.positionMs else 0L,
+        duration = duration,
+        onSeekTo = { if (active) preview.seekTo(it) },
+        modifier = modifier
+    )
 }

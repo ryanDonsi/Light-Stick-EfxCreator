@@ -4,8 +4,11 @@
 # Gson 이 필드 이름으로 읽고 쓰는 저장 데이터 모델 (공연, 이펙트 패턴, 세트, 분석 결과, 프로젝트 목록 등)
 -keepattributes Signature, *Annotation*, EnclosingMethod, InnerClasses
 -keep class com.efxcreator.model.** { *; }
--keep class com.efxcreator.music.** { *; }
--keep class com.efxcreator.data.** { *; }
+# music 패키지는 분석기·생성기 코드가 대부분이라 통째로 두지 않는다. Gson 이 읽고 쓰는 분석 결과·세트 모델의
+# 필드 이름과 생성자만 지키고, 쓰이지 않는 클래스·메서드는 줄이고 이름은 바꿔도 된다.
+-keepclassmembers class com.efxcreator.music.** { <fields>; <init>(...); }
+# data 패키지에서 Gson 이 다루는 것은 저장 파일 묶음(Store)뿐이다 (저장소 클래스 자체는 지킬 필요 없다)
+-keepclassmembers class com.efxcreator.data.**$Store { <fields>; <init>(...); }
 
 # LightStick SDK (자체 consumer rules 가 비어 있어 앱에서 유지한다)
 -keep class com.lightstick.** { *; }
