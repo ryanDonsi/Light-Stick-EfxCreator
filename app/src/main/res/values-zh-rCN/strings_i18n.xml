@@ -706,4 +706,51 @@
     <string name="ota_target_rl">中继器（RL）</string>
     <string name="ota_target_rp">中转器（RP）</string>
     <string name="ota_target_wand">应援棒</string>
+    <string name="rf_channel_title">RF 信道</string>
+    <string name="rf_channel_desc">查看并更改此设备的 802.15.4 信道</string>
+    <string name="rf_broadcast_title">向应援棒发送信道变更</string>
+    <string name="rf_broadcast_desc">通过中继器批量更改应援棒信道</string>
+    <string name="rf_current">当前信道：%1$s</string>
+    <string name="rf_reading">正在读取当前信道…</string>
+    <string name="rf_input_label">新信道 (11~26)</string>
+    <string name="rf_input_invalid">请输入 11~26 之间的信道。</string>
+    <string name="rf_same_channel">已经是信道 %1$d。</string>
+    <string name="rf_apply">应用</string>
+    <string name="rf_cancel">取消</string>
+    <string name="rf_close">关闭</string>
+    <string name="rf_continue">继续</string>
+    <string name="rf_go_broadcast">前往信道变更发送</string>
+    <string name="rf_confirm_relay">中继器与应援棒信道不同时，应援棒将无法工作。
+请先通过“向应援棒发送信道变更”更改应援棒，再更改中继器。
+
+要将中继器改为信道 %1$d 吗？</string>
+    <string name="rf_confirm_repeater">中转器必须与中继器同一信道才能转发信号。
+
+要将中转器改为信道 %1$d 吗？</string>
+    <string name="rf_confirm_wand">应援棒将在下次以 RF 模式启动时使用新信道。
+
+要改为信道 %1$d 吗？</string>
+    <string name="rf_writing">正在更改信道…</string>
+    <string name="rf_done">已改为信道 %1$d。</string>
+    <string name="rf_done_relay_note">如果使用中转器，也请将其改为相同信道。</string>
+    <string name="rf_done_wand_note">将在下次以 RF 模式启动时生效。</string>
+    <string name="rf_err_pairing">信道设置需要配对。出现配对请求时请允许，然后重试。
+如果仍然失败，请在手机蓝牙设置中删除此设备后重新连接。</string>
+    <string name="rf_err_unsupported">此设备不支持信道设置（需要固件 2.3 或更高版本）。</string>
+    <string name="rf_err_mismatch">无法在设备上确认新值，请重试。</string>
+    <string name="rf_err_other">信道设置失败：%1$s</string>
+    <string name="rf_bc_intro">中继器会在当前信道发送“迁移到信道 %1$d”。应援棒快速闪白光时，请按下按钮确认。
+发送期间其他发送全部暂停，请保持应用在前台。</string>
+    <string name="rf_bc_start">开始发送</string>
+    <string name="rf_bc_running">正在发送信道 %1$d · 剩余 %2$d 秒
+请按下应援棒按钮确认。</string>
+    <string name="rf_bc_finish">完成</string>
+    <string name="rf_bc_abort">中止</string>
+    <string name="rf_bc_ended_relay">发送已结束。已按下按钮的应援棒已迁移到信道 %1$d。
+现在也将中继器改为信道 %1$d 吗？</string>
+    <string name="rf_bc_change_relay">更改中继器</string>
+    <string name="rf_bc_later">稍后</string>
+    <string name="rf_bc_cancelled">已中止发送。应援棒保持原信道。</string>
+    <string name="rf_bc_failed">连接断开，发送已停止。</string>
+    <string name="rf_bc_start_failed">无法开始发送。</string>
 </resources>

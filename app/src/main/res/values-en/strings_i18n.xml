@@ -706,4 +706,51 @@
     <string name="ota_target_rl">a relay (RL)</string>
     <string name="ota_target_rp">a repeater (RP)</string>
     <string name="ota_target_wand">a light stick</string>
+    <string name="rf_channel_title">RF channel</string>
+    <string name="rf_channel_desc">View and change this device\'s 802.15.4 channel</string>
+    <string name="rf_broadcast_title">Send channel change to light sticks</string>
+    <string name="rf_broadcast_desc">Change light stick channels in bulk through the relay</string>
+    <string name="rf_current">Current channel: %1$s</string>
+    <string name="rf_reading">Reading the current channel…</string>
+    <string name="rf_input_label">New channel (11–26)</string>
+    <string name="rf_input_invalid">Enter a channel between 11 and 26.</string>
+    <string name="rf_same_channel">It is already on channel %1$d.</string>
+    <string name="rf_apply">Apply</string>
+    <string name="rf_cancel">Cancel</string>
+    <string name="rf_close">Close</string>
+    <string name="rf_continue">Continue</string>
+    <string name="rf_go_broadcast">Go to channel broadcast</string>
+    <string name="rf_confirm_relay">If the relay and the light sticks are on different channels, the light sticks will not respond.
+Change the light sticks first with \"Send channel change to light sticks\", then change the relay.
+
+Change the relay to channel %1$d?</string>
+    <string name="rf_confirm_repeater">A repeater only forwards signals on the same channel as the relay.
+
+Change the repeater to channel %1$d?</string>
+    <string name="rf_confirm_wand">The light stick uses the new channel from its next start in RF mode.
+
+Change to channel %1$d?</string>
+    <string name="rf_writing">Changing the channel…</string>
+    <string name="rf_done">Changed to channel %1$d.</string>
+    <string name="rf_done_relay_note">If you use repeaters, change them to the same channel too.</string>
+    <string name="rf_done_wand_note">Applies from the next RF-mode start.</string>
+    <string name="rf_err_pairing">Channel settings need pairing. Allow the pairing request, then try again.
+If it keeps failing, remove this device in the phone\'s Bluetooth settings and connect again.</string>
+    <string name="rf_err_unsupported">This device does not support channel settings (firmware 2.3 or later needed).</string>
+    <string name="rf_err_mismatch">The new value could not be confirmed on the device. Please try again.</string>
+    <string name="rf_err_other">Channel setting failed: %1$s</string>
+    <string name="rf_bc_intro">The relay sends \"move to channel %1$d\" on its current channel. When a light stick blinks white quickly, press its button to confirm.
+While sending, all other transmissions stop. Keep the app on screen.</string>
+    <string name="rf_bc_start">Start sending</string>
+    <string name="rf_bc_running">Sending channel %1$d · %2$d s left
+Press each light stick\'s button to confirm.</string>
+    <string name="rf_bc_finish">Done</string>
+    <string name="rf_bc_abort">Stop</string>
+    <string name="rf_bc_ended_relay">Sending finished. Light sticks whose button was pressed moved to channel %1$d.
+Change the relay to channel %1$d now?</string>
+    <string name="rf_bc_change_relay">Change relay</string>
+    <string name="rf_bc_later">Later</string>
+    <string name="rf_bc_cancelled">Sending stopped. The light sticks stay on their current channel.</string>
+    <string name="rf_bc_failed">Sending stopped because the connection was lost.</string>
+    <string name="rf_bc_start_failed">Could not start sending.</string>
 </resources>

@@ -1,5 +1,7 @@
 package com.efxcreator.viewmodel
 
+import com.lightstick.device.RfBroadcastStatus
+import com.lightstick.device.RfConfig
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
@@ -469,12 +471,75 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         return ok
     }
 
+    // ── RF 채널 (FF05 직접 변경, FF0A 6/7 채널 변경 발송 — 규격 v2.3 §2.7, §2.9) ──────────
+
+    private val _rfBroadcast = MutableStateFlow<RfBroadcastStatus?>(null)
+    /** 진행 중이거나 막 끝난 채널 변경 발송. null 이면 발송 화면이 없다 */
+    val rfBroadcast: StateFlow<RfBroadcastStatus?> = _rfBroadcast.asStateFlow()
+
+    /** 연결된 기기의 종류(이름 접미사 RL/RP/GL·LS). 모르면 null */
+    fun connectedTarget(): OtaFileCheck.Target? = OtaFileCheck.deviceTarget(connectedOrNull()?.name)
+
+    /** 연결된 기기에 FF05(RF 설정)가 있는가 — 중계기·리피터, v2.3 응원봉(BLE 모드) */
+    fun isRfConfigSupported(): Boolean =
+        runCatching { connectedOrNull()?.isRfConfigSupported() == true }.getOrDefault(false)
+
+    /** FF05 읽기. 처음 접근하면 시스템 페어링 창이 뜰 수 있다 */
+    fun readRfConfig(onResult: (Result<RfConfig>) -> Unit) {
+        val device = connectedOrNull() ?: return onResult(Result.failure(IllegalStateException("not connected")))
+        if (!hasPermissions()) return onResult(Result.failure(SecurityException("BLUETOOTH_CONNECT")))
+        runCatching { device.readRfConfig(onResult) }.onFailure { onResult(Result.failure(it)) }
+    }
+
+    /** FF05 쓰기 → 다시 읽어 확인. PAN 은 기본값(0x0011) 고정 */
+    fun writeRfConfig(channel: Int, onResult: (Result<RfConfig>) -> Unit) {
+        val device = connectedOrNull() ?: return onResult(Result.failure(IllegalStateException("not connected")))
+        if (!hasPermissions()) return onResult(Result.failure(SecurityException("BLUETOOTH_CONNECT")))
+        val config = runCatching { RfConfig(channel) }.getOrElse { return onResult(Result.failure(it)) }
+        Log.i(TAG, "FF05 write ${device.mac} → $config")
+        runCatching { device.writeRfConfig(config, onResult) }.onFailure { onResult(Result.failure(it)) }
+    }
+
+    /**
+     * 채널 변경 발송 시작(중계기 전용). SDK 가 500ms 마다 ANNOUNCE 를 보내고, 발송 중에는 다른 전송을 막는다.
+     * 시작했으면 true
+     */
+    fun startRfBroadcast(channel: Int): Boolean {
+        val device = connectedOrNull() ?: return false
+        if (!hasPermissions() || _otaProgress.value != null) return false
+        val config = runCatching { RfConfig(channel) }.getOrNull() ?: return false
+        stopPatternTest()
+        val ok = runCatching {
+            device.startRfConfigBroadcast(config) { status ->
+                if (_connected.value?.mac == device.mac) _rfBroadcast.value = status
+            }
+        }.getOrDefault(false)
+        Log.i(TAG, "RF broadcast start ${device.mac} $config → $ok")
+        return ok
+    }
+
+    /** 정상 완료: ANNOUNCE 중지(응원봉은 5초 뒤 스스로 대기 해제) */
+    fun finishRfBroadcast() {
+        connectedOrNull()?.let { runCatching { it.finishRfConfigBroadcast() } }
+    }
+
+    /** 중단: CANCEL 3회 → 대기 중인 응원봉이 바로 원래대로 */
+    fun cancelRfBroadcast() {
+        connectedOrNull()?.let { runCatching { it.cancelRfConfigBroadcast() } }
+    }
+
+    /** 발송 화면을 닫는다(끝난 발송 상태를 지운다) */
+    fun clearRfBroadcast() {
+        if (_rfBroadcast.value?.state?.isEnded != false) _rfBroadcast.value = null
+    }
+
     private fun clearConnectionState() {
         monitorJob?.cancel()
         findJob?.cancel()
         patternJob?.cancel()
         _patternTesting.value = false
         _connected.value = null
+        _rfBroadcast.value = null
         _info.value = null
         _battery.value = null
         _groupAllowed.value = true

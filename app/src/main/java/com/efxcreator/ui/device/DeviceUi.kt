@@ -347,6 +347,9 @@ fun DeviceManageMenu(bleVm: BleViewModel, modifier: Modifier = Modifier) {
     var showGroup by remember { mutableStateOf(false) }
     var showSystemOff by remember { mutableStateOf(false) }
     var showControlUnsupported by remember { mutableStateOf(false) }
+    var showRfChannel by remember { mutableStateOf(false) }
+    var showRfBroadcast by remember { mutableStateOf(false) }
+    val rfBroadcast by bleVm.rfBroadcast.collectAsState()
 
     val firmwarePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) bleVm.checkFirmware(uri)
@@ -405,6 +408,26 @@ fun DeviceManageMenu(bleVm: BleViewModel, modifier: Modifier = Modifier) {
             enabled = groupAllowed,
             onClick = { showGroup = true }
         )
+        // RF 채널(FF05 직접 변경, v2.3 §2.9): FF05 가 있는 기기(중계기·리피터·v2.3 응원봉)만
+        if (bleVm.isRfConfigSupported()) {
+            HorizontalDivider()
+            MenuRow(
+                label = Loc.str(R.string.rf_channel_title),
+                description = Loc.str(R.string.rf_channel_desc),
+                enabled = !otaRunning,
+                onClick = { showRfChannel = true }
+            )
+        }
+        // 응원봉 채널 변경 발송(FF0A cmdIndex 6/7, v2.3 §2.7): 중계기 설정에만
+        if (bleVm.connectedTarget() == OtaFileCheck.Target.RL && bleVm.isControlSupported()) {
+            HorizontalDivider()
+            MenuRow(
+                label = Loc.str(R.string.rf_broadcast_title),
+                description = Loc.str(R.string.rf_broadcast_desc),
+                enabled = !otaRunning,
+                onClick = { showRfBroadcast = true }
+            )
+        }
         // 어플리케이션 제어 해제(FF0A SHOW_EXIT, 펌웨어 2.200+): 항상 보이지만 미지원 기기는 경고 후 막는다
         HorizontalDivider()
         MenuRow(
@@ -448,6 +471,17 @@ fun DeviceManageMenu(bleVm: BleViewModel, modifier: Modifier = Modifier) {
         }
     }
 
+    if (showRfChannel) {
+        RfChannelDialog(
+            bleVm = bleVm,
+            onDismiss = { showRfChannel = false },
+            onGoBroadcast = { showRfChannel = false; showRfBroadcast = true }
+        )
+    }
+    // 발송 중이면 메뉴를 다시 열어도 발송 화면을 띄운다(발송 중에는 다른 조작을 막는다)
+    if (showRfBroadcast || rfBroadcast?.state == com.lightstick.device.RfBroadcastStatus.State.RUNNING) {
+        RfBroadcastDialog(bleVm = bleVm, onDismiss = { showRfBroadcast = false })
+    }
     if (showInfo) {
         DeviceInfoDialog(
             name = info?.deviceName ?: device.name ?: "-",
