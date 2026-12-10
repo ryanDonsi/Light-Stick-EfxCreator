@@ -476,6 +476,9 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
     private val _rfBroadcast = MutableStateFlow<RfBroadcastStatus?>(null)
     /** 진행 중이거나 막 끝난 채널 변경 발송. null 이면 발송 화면이 없다 */
     val rfBroadcast: StateFlow<RfBroadcastStatus?> = _rfBroadcast.asStateFlow()
+    /** 진행 중인 발송의 새 채널 (발송 화면을 다시 열 때 쓴다) */
+    var rfBroadcastChannel: Int? = null
+        private set
 
     /** 연결된 기기의 종류(이름 접미사 RL/RP/GL·LS). 모르면 null */
     fun connectedTarget(): OtaFileCheck.Target? = OtaFileCheck.deviceTarget(connectedOrNull()?.name)
@@ -515,6 +518,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
             }
         }.getOrDefault(false)
         Log.i(TAG, "RF broadcast start ${device.mac} $config → $ok")
+        if (ok) rfBroadcastChannel = channel
         return ok
     }
 

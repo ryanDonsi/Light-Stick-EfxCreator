@@ -165,7 +165,9 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
     var current by remember { mutableStateOf<RfConfig?>(null) }
     var readError by remember { mutableStateOf<String?>(null) }
     var text by remember { mutableStateOf("") }
-    var channel by remember { mutableStateOf<Int?>(null) }
+    var channel by remember {
+        mutableStateOf(if (bleVm.rfBroadcast.value?.state == RfBroadcastStatus.State.RUNNING) bleVm.rfBroadcastChannel else null)
+    }
     var inputError by remember { mutableStateOf<String?>(null) }
     var relayWriting by remember { mutableStateOf(false) }
     var relayResult by remember { mutableStateOf<String?>(null) }
@@ -194,14 +196,14 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
                     inputError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
                 running -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(Loc.str(R.string.rf_bc_running, ch, ((st.remainingMs + 999) / 1000).toInt()))
+                    Text(Loc.str(R.string.rf_bc_running, ch, ((st!!.remainingMs + 999) / 1000).toInt()))
                     LinearProgressIndicator(
-                        progress = { (st.remainingMs.toFloat() / com.lightstick.device.RF_BROADCAST_WINDOW_MS).coerceIn(0f, 1f) },
+                        progress = { (st!!.remainingMs.toFloat() / com.lightstick.device.RF_BROADCAST_WINDOW_MS).coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                st.state == RfBroadcastStatus.State.CANCELLED -> Text(Loc.str(R.string.rf_bc_cancelled))
-                st.state == RfBroadcastStatus.State.FAILED -> Text(Loc.str(R.string.rf_bc_failed))
+                st!!.state == RfBroadcastStatus.State.CANCELLED -> Text(Loc.str(R.string.rf_bc_cancelled))
+                st!!.state == RfBroadcastStatus.State.FAILED -> Text(Loc.str(R.string.rf_bc_failed))
                 else -> Text(Loc.str(R.string.rf_bc_ended_relay, ch)) // FINISHED / TIMED_OUT
             }
         },
@@ -222,10 +224,10 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
                     }
                 }) { Text(Loc.str(R.string.rf_bc_start)) }
                 running -> TextButton(onClick = { bleVm.finishRfBroadcast() }) { Text(Loc.str(R.string.rf_bc_finish)) }
-                st.state == RfBroadcastStatus.State.FINISHED || st.state == RfBroadcastStatus.State.TIMED_OUT ->
+                st!!.state == RfBroadcastStatus.State.FINISHED || st!!.state == RfBroadcastStatus.State.TIMED_OUT ->
                     TextButton(onClick = {
                         relayWriting = true
-                        bleVm.writeRfConfig(ch) { r ->
+                        bleVm.writeRfConfig(ch!!) { r ->
                             relayWriting = false
                             relayResult = r.fold(
                                 onSuccess = { Loc.str(R.string.rf_done, it.channel) + "\n\n" + Loc.str(R.string.rf_done_relay_note) },
@@ -243,7 +245,7 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
                 running -> TextButton(onClick = { bleVm.cancelRfBroadcast() }) {
                     Text(Loc.str(R.string.rf_bc_abort), color = MaterialTheme.colorScheme.error)
                 }
-                st.state == RfBroadcastStatus.State.FINISHED || st.state == RfBroadcastStatus.State.TIMED_OUT ->
+                st!!.state == RfBroadcastStatus.State.FINISHED || st!!.state == RfBroadcastStatus.State.TIMED_OUT ->
                     TextButton(onClick = close) { Text(Loc.str(R.string.rf_bc_later)) }
                 else -> {}
             }
