@@ -534,7 +534,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         return ok
     }
 
-    /** 정상 완료: ANNOUNCE 중지(응원봉은 5초 뒤 스스로 대기 해제) → SDK 가 중계기 FF05 도 같은 채널로 바꾼다 */
+    /** 정상 완료: ANNOUNCE 중지(응원봉은 5초 뒤 스스로 대기 해제). 중계기 채널은 그대로 — 이어서 할지는 화면이 묻는다 */
     fun finishRfBroadcast() {
         connectedOrNull()?.let { runCatching { it.finishRfConfigBroadcast() } }
     }

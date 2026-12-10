@@ -750,10 +750,13 @@
     <string name="rf_bc_start_failed">送信を開始できませんでした。</string>
     <string name="ble_bond_mismatch">このデバイスとのペアリング情報が一致しません（デバイス側のペアリングが消去されました）。\nスマートフォンのBluetooth設定でこのデバイスを削除してから再接続してください。</string>
     <string name="rf_err_fw_old">チャンネルを変更できるのはファームウェア2.3.0以上のペンライトのみです。</string>
-    <string name="rf_bc_applying">送信が終わりました。中継器をチャンネル%1$dに変更中…\nペアリング要求が表示されたら許可してください。</string>
-    <string name="rf_bc_done">ボタンを押したペンライトと中継器がチャンネル%1$dに移動しました。\nリピーターを使っている場合は、リピーターも同じチャンネルに変更してください。\n\n到達確認信号（白色1秒点滅）を送りますか？</string>
+    <string name="rf_bc_applying">中継器をチャンネル%1$dに変更中…\nペアリング要求が表示されたら許可してください。</string>
+    <string name="rf_bc_done">ボタンを押したペンライトと中継器がチャンネル%1$dに移動しました。\nリピーターを使っている場合は、リピーターも同じチャンネルに変更してください。</string>
     <string name="rf_bc_relay_failed">ペンライトへの送信は終わりましたが、中継器をチャンネル%1$dに変更できませんでした。\n%2$s\n\n再試行しますか？</string>
     <string name="rf_retry">再試行</string>
+    <string name="rf_bc_ask_continue">送信が終わりました。ボタンを押したペンライトはチャンネル%1$dに移動しました。\n\n続けて中継器をチャンネル%1$dに変更し、到達確認信号（白色1秒点滅）を送りますか？</string>
+    <string name="rf_bc_continue">続けて実行</string>
+    <string name="rf_bc_later">後で</string>
     <string name="rf_bc_confirm_send">確認信号を送る</string>
     <string name="rf_bc_confirm_sent">確認信号を送りました。新しいチャンネルのペンライトが白色で1秒点滅すれば正常です。</string>
     <string name="rf_bc_confirm_failed">確認信号を送れませんでした。</string>

@@ -172,8 +172,9 @@ fun RfChannelDialog(bleVm: BleViewModel, onDismiss: () -> Unit, onGoBroadcast: (
 
 /**
  * 중계기 상세 → 응원봉 채널 변경 발송 (FF0A cmdIndex 6/7, 규격 v2.3 §2.7).
- * 발송 중에는 닫을 수 없고, SDK 가 다른 전송을 모두 막는다. "완료"(또는 시간 만료) 하면 SDK 가 중계기 FF05 도
- * 같은 채널로 바꾸고 확인한다. 끝나면 도달 확인 신호(흰색 1초 깜빡임)를 보낼지 묻는다. CANCEL 은 "중단" 때만.
+ * 발송 중에는 닫을 수 없고, SDK 가 다른 전송을 모두 막는다. "완료"(또는 시간 만료) 하면 ANNOUNCE 만 멈추고,
+ * "이어서 중계기를 채널 N 으로 바꾸고 확인 신호(흰색 1초)를 보낼까요?"를 묻는다. 진행하면 중계기 FF05 쓰기
+ * → 성공 시 확인 신호를 보낸다. CANCEL 은 "중단" 때만.
  */
 @Composable
 fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
@@ -186,11 +187,11 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
     }
     var inputError by remember { mutableStateOf<String?>(null) }
     var relayWriting by remember { mutableStateOf(false) }
-    /** 중계기 변경을 다시 시도했다가 실패한 사유 */
+    /** 중계기 변경 실패 사유 */
     var relayError by remember { mutableStateOf<String?>(null) }
-    var relayRetryOk by remember { mutableStateOf(false) }
-    var confirmSent by remember { mutableStateOf(false) }
-    var confirmFailed by remember { mutableStateOf(false) }
+    var relayDone by remember { mutableStateOf(false) }
+    /** 확인 신호 결과: null = 아직 안 보냄 */
+    var confirmSent by remember { mutableStateOf<Boolean?>(null) }
 
     LaunchedEffect(Unit) {
         bleVm.readRfConfig { r ->
@@ -200,11 +201,24 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
     val close = { bleVm.clearRfBroadcast(); onDismiss() }
     val st = status
     val running = st?.state == RfBroadcastStatus.State.RUNNING
-    val applying = st?.state == RfBroadcastStatus.State.APPLYING_RELAY
-    val busy = running || applying || relayWriting
-    val relayDone = st?.state?.relayApplied == true || relayRetryOk
-    // 중계기 변경만 실패(연결은 살아 있음): 다시 시도할 수 있다
-    val relayFailed = st?.state == RfBroadcastStatus.State.FAILED && st.error != RfConfigError.NOT_CONNECTED
+    val busy = running || relayWriting
+    val endedNormally = st?.state?.endedNormally == true
+
+    /** 이어서 진행: 중계기 FF05 쓰기 → 성공하면 확인 신호 */
+    val proceed: () -> Unit = {
+        val ch = channel
+        if (ch != null) {
+            relayWriting = true
+            relayError = null
+            bleVm.writeRfConfig(ch) { r ->
+                relayWriting = false
+                r.onSuccess {
+                    relayDone = true
+                    confirmSent = bleVm.sendRfConfirmEffect()
+                }.onFailure { relayError = rfErrorText(it) }
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = { if (!busy) close() },
@@ -213,13 +227,15 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
         text = {
             val ch = channel
             when {
-                confirmSent -> Text(Loc.str(R.string.rf_bc_confirm_sent))
-                confirmFailed -> Text(Loc.str(R.string.rf_bc_confirm_failed))
-                relayError != null -> Text(Loc.str(R.string.rf_bc_relay_failed, channel ?: 0, relayError!!))
-                relayWriting || applying -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                relayWriting -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(Loc.str(R.string.rf_bc_applying, ch ?: 0))
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+                relayDone -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(Loc.str(R.string.rf_bc_done, ch ?: 0))
+                    Text(Loc.str(if (confirmSent == true) R.string.rf_bc_confirm_sent else R.string.rf_bc_confirm_failed))
+                }
+                relayError != null -> Text(Loc.str(R.string.rf_bc_relay_failed, ch ?: 0, relayError!!))
                 st == null || ch == null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(Loc.str(R.string.rf_bc_intro, parseChannel(text) ?: RfConfig.DEFAULT_CHANNEL), style = MaterialTheme.typography.bodySmall)
                     RfChannelInput(current, readError, text) { text = it; inputError = null }
@@ -233,16 +249,19 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
                     )
                 }
                 st!!.state == RfBroadcastStatus.State.CANCELLED -> Text(Loc.str(R.string.rf_bc_cancelled))
-                relayDone -> Text(Loc.str(R.string.rf_bc_done, ch))
-                relayFailed -> Text(Loc.str(R.string.rf_bc_relay_failed, ch, rfErrorText(st!!.error, null)))
+                endedNormally -> Text(Loc.str(R.string.rf_bc_ask_continue, ch))
                 else -> Text(Loc.str(R.string.rf_bc_failed))
             }
         },
         confirmButton = {
             val ch = channel
             when {
-                confirmSent || confirmFailed -> TextButton(onClick = close) { Text(Loc.str(R.string.rf_close)) }
-                relayWriting || applying -> {}
+                relayWriting -> {}
+                relayDone && confirmSent != true -> TextButton(onClick = {
+                    confirmSent = bleVm.sendRfConfirmEffect()
+                }) { Text(Loc.str(R.string.rf_bc_confirm_send)) }
+                relayDone -> TextButton(onClick = close) { Text(Loc.str(R.string.rf_close)) }
+                relayError != null -> TextButton(onClick = proceed) { Text(Loc.str(R.string.rf_retry)) }
                 st == null || ch == null -> TextButton(onClick = {
                     val c = parseChannel(text)
                     inputError = when {
@@ -255,29 +274,19 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
                     }
                 }) { Text(Loc.str(R.string.rf_bc_start)) }
                 running -> TextButton(onClick = { bleVm.finishRfBroadcast() }) { Text(Loc.str(R.string.rf_bc_finish)) }
-                relayDone -> TextButton(onClick = {
-                    confirmSent = bleVm.sendRfConfirmEffect()
-                    confirmFailed = !confirmSent
-                }) { Text(Loc.str(R.string.rf_bc_confirm_send)) }
-                relayFailed || relayError != null -> TextButton(onClick = {
-                    relayWriting = true
-                    relayError = null
-                    bleVm.writeRfConfig(ch!!) { r ->
-                        relayWriting = false
-                        r.onSuccess { relayRetryOk = true }.onFailure { relayError = rfErrorText(it) }
-                    }
-                }) { Text(Loc.str(R.string.rf_retry)) }
+                endedNormally -> TextButton(onClick = proceed) { Text(Loc.str(R.string.rf_bc_continue)) }
                 else -> TextButton(onClick = close) { Text(Loc.str(R.string.rf_close)) }
             }
         },
         dismissButton = {
             when {
-                confirmSent || confirmFailed || relayWriting || applying -> {}
+                relayWriting -> {}
+                relayDone -> if (confirmSent != true) TextButton(onClick = close) { Text(Loc.str(R.string.rf_close)) }
                 st == null || channel == null -> TextButton(onClick = close) { Text(Loc.str(R.string.rf_cancel)) }
                 running -> TextButton(onClick = { bleVm.cancelRfBroadcast() }) {
                     Text(Loc.str(R.string.rf_bc_abort), color = MaterialTheme.colorScheme.error)
                 }
-                relayDone || relayFailed || relayError != null -> TextButton(onClick = close) { Text(Loc.str(R.string.rf_close)) }
+                relayError != null || endedNormally -> TextButton(onClick = close) { Text(Loc.str(R.string.rf_bc_later)) }
                 else -> {}
             }
         }

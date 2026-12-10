@@ -750,10 +750,13 @@
     <string name="rf_bc_start_failed">无法开始发送。</string>
     <string name="ble_bond_mismatch">与此设备的配对信息不匹配（设备端的配对已被清除）。\n请在手机蓝牙设置中删除此设备后重新连接。</string>
     <string name="rf_err_fw_old">只有固件 2.3.0 及以上的应援棒才能更改频道。</string>
-    <string name="rf_bc_applying">发送已结束。正在将中继器更改为频道 %1$d…\n如出现配对请求，请允许。</string>
-    <string name="rf_bc_done">已按下按钮的应援棒和中继器已切换到频道 %1$d。\n如使用中继放大器，请将其也改为相同频道。\n\n要发送到达确认信号（白色闪烁 1 秒）吗？</string>
+    <string name="rf_bc_applying">正在将中继器更改为频道 %1$d…\n如出现配对请求，请允许。</string>
+    <string name="rf_bc_done">已按下按钮的应援棒和中继器已切换到频道 %1$d。\n如使用中继放大器，请将其也改为相同频道。</string>
     <string name="rf_bc_relay_failed">应援棒发送已结束，但无法将中继器更改为频道 %1$d。\n%2$s\n\n要重试吗？</string>
     <string name="rf_retry">重试</string>
+    <string name="rf_bc_ask_continue">发送已结束。已按下按钮的应援棒已切换到频道 %1$d。\n\n是否继续将中继器更改为频道 %1$d 并发送到达确认信号（白色闪烁 1 秒）？</string>
+    <string name="rf_bc_continue">继续</string>
+    <string name="rf_bc_later">稍后</string>
     <string name="rf_bc_confirm_send">发送确认信号</string>
     <string name="rf_bc_confirm_sent">已发送确认信号。新频道的应援棒白色闪烁 1 秒即为正常。</string>
     <string name="rf_bc_confirm_failed">无法发送确认信号。</string>

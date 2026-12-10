@@ -750,10 +750,13 @@
     <string name="rf_bc_start_failed">발송을 시작하지 못했어요.</string>
     <string name="ble_bond_mismatch">이 기기와의 페어링 정보가 맞지 않아요(기기 쪽 페어링이 지워졌어요).\n휴대폰 블루투스 설정에서 이 기기를 삭제한 뒤 다시 연결해 주세요.</string>
     <string name="rf_err_fw_old">응원봉 펌웨어 2.3.0 이상에서만 채널을 바꿀 수 있어요.</string>
-    <string name="rf_bc_applying">발송을 마쳤어요. 중계기를 채널 %1$d로 바꾸는 중…\n페어링 요청이 뜨면 허용해 주세요.</string>
-    <string name="rf_bc_done">버튼을 누른 응원봉과 중계기가 채널 %1$d로 옮겨졌어요.\n리피터를 쓰고 있다면 리피터도 같은 채널로 바꿔 주세요.\n\n도달 확인 신호(흰색 1초 깜빡임)를 보낼까요?</string>
+    <string name="rf_bc_applying">중계기를 채널 %1$d로 바꾸는 중…\n페어링 요청이 뜨면 허용해 주세요.</string>
+    <string name="rf_bc_done">버튼을 누른 응원봉과 중계기가 채널 %1$d로 옮겨졌어요.\n리피터를 쓰고 있다면 리피터도 같은 채널로 바꿔 주세요.</string>
     <string name="rf_bc_relay_failed">응원봉 발송은 끝났지만 중계기를 채널 %1$d로 바꾸지 못했어요.\n%2$s\n\n다시 시도할까요?</string>
     <string name="rf_retry">다시 시도</string>
+    <string name="rf_bc_ask_continue">발송을 마쳤어요. 버튼을 누른 응원봉은 채널 %1$d로 옮겨졌어요.\n\n이어서 중계기를 채널 %1$d로 바꾸고 도달 확인 신호(흰색 1초 깜빡임)를 보낼까요?</string>
+    <string name="rf_bc_continue">이어서 진행</string>
+    <string name="rf_bc_later">나중에</string>
     <string name="rf_bc_confirm_send">확인 신호 보내기</string>
     <string name="rf_bc_confirm_sent">확인 신호를 보냈어요. 새 채널의 응원봉이 흰색으로 1초 깜빡이면 정상이에요.</string>
     <string name="rf_bc_confirm_failed">확인 신호를 보내지 못했어요.</string>
