@@ -479,7 +479,7 @@ fun DeviceManageMenu(bleVm: BleViewModel, modifier: Modifier = Modifier) {
         )
     }
     // 발송 중이면 메뉴를 다시 열어도 발송 화면을 띄운다(발송 중에는 다른 조작을 막는다)
-    if (showRfBroadcast || rfBroadcast?.state == com.lightstick.device.RfBroadcastStatus.State.RUNNING) {
+    if (showRfBroadcast || rfBroadcast?.state?.isEnded == false) {
         RfBroadcastDialog(bleVm = bleVm, onDismiss = { showRfBroadcast = false })
     }
     if (showInfo) {

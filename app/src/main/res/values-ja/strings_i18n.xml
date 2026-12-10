@@ -734,8 +734,7 @@
     <string name="rf_done">チャンネル %1$d に変更しました。</string>
     <string name="rf_done_relay_note">リピーターを使っている場合は、リピーターも同じチャンネルに変更してください。</string>
     <string name="rf_done_wand_note">次回 RF モード起動時から適用されます。</string>
-    <string name="rf_err_pairing">チャンネル設定にはペアリングが必要です。ペアリングの確認が表示されたら許可して、もう一度お試しください。
-失敗が続く場合は、スマートフォンの Bluetooth 設定でこの機器を削除してから再接続してください。</string>
+    <string name="rf_err_pairing">チャンネル設定にはペアリングが必要です。ペアリング要求を許可してから再試行してください。</string>
     <string name="rf_err_unsupported">この機器はチャンネル設定に対応していません（ファームウェア 2.3 以上が必要）。</string>
     <string name="rf_err_mismatch">機器で新しい値を確認できませんでした。もう一度お試しください。</string>
     <string name="rf_err_other">チャンネル設定に失敗しました: %1$s</string>
@@ -746,11 +745,16 @@
 ペンライトのボタンを押して確定してください。</string>
     <string name="rf_bc_finish">完了</string>
     <string name="rf_bc_abort">中止</string>
-    <string name="rf_bc_ended_relay">送信を終了しました。ボタンを押したペンライトはチャンネル %1$d に移動しました。
-中継器もチャンネル %1$d に変更しますか？</string>
-    <string name="rf_bc_change_relay">中継器を変更</string>
-    <string name="rf_bc_later">後で</string>
     <string name="rf_bc_cancelled">送信を中止しました。ペンライトは元のチャンネルのままです。</string>
     <string name="rf_bc_failed">接続が切れたため送信が止まりました。</string>
     <string name="rf_bc_start_failed">送信を開始できませんでした。</string>
+    <string name="ble_bond_mismatch">このデバイスとのペアリング情報が一致しません（デバイス側のペアリングが消去されました）。\nスマートフォンのBluetooth設定でこのデバイスを削除してから再接続してください。</string>
+    <string name="rf_err_fw_old">チャンネルを変更できるのはファームウェア2.3.0以上のペンライトのみです。</string>
+    <string name="rf_bc_applying">送信が終わりました。中継器をチャンネル%1$dに変更中…\nペアリング要求が表示されたら許可してください。</string>
+    <string name="rf_bc_done">ボタンを押したペンライトと中継器がチャンネル%1$dに移動しました。\nリピーターを使っている場合は、リピーターも同じチャンネルに変更してください。\n\n到達確認信号（白色1秒点滅）を送りますか？</string>
+    <string name="rf_bc_relay_failed">ペンライトへの送信は終わりましたが、中継器をチャンネル%1$dに変更できませんでした。\n%2$s\n\n再試行しますか？</string>
+    <string name="rf_retry">再試行</string>
+    <string name="rf_bc_confirm_send">確認信号を送る</string>
+    <string name="rf_bc_confirm_sent">確認信号を送りました。新しいチャンネルのペンライトが白色で1秒点滅すれば正常です。</string>
+    <string name="rf_bc_confirm_failed">確認信号を送れませんでした。</string>
 </resources>

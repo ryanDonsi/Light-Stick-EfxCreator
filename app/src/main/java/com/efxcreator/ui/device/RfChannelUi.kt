@@ -18,11 +18,16 @@ import com.lightstick.device.RfConfigError
 import com.lightstick.device.RfConfigException
 
 /** FF05 실패를 사용자 문구로 */
-internal fun rfErrorText(t: Throwable): String = when ((t as? RfConfigException)?.error) {
-    RfConfigError.PAIRING_REQUIRED -> Loc.str(R.string.rf_err_pairing)
+internal fun rfErrorText(t: Throwable): String = rfErrorText((t as? RfConfigException)?.error, t.message)
+
+internal fun rfErrorText(error: RfConfigError?, detail: String?): String = when (error) {
+    RfConfigError.PAIRING_REQUIRED, RfConfigError.PAIRING_FAILED -> Loc.str(R.string.rf_err_pairing)
+    RfConfigError.BOND_MISMATCH -> Loc.str(R.string.ble_bond_mismatch)
+    RfConfigError.FIRMWARE_TOO_OLD -> Loc.str(R.string.rf_err_fw_old)
+    RfConfigError.NOT_CONNECTED -> Loc.str(R.string.rf_bc_failed)
     RfConfigError.NOT_SUPPORTED -> Loc.str(R.string.rf_err_unsupported)
     RfConfigError.VERIFY_MISMATCH -> Loc.str(R.string.rf_err_mismatch)
-    else -> Loc.str(R.string.rf_err_other, t.message ?: "-")
+    else -> Loc.str(R.string.rf_err_other, detail ?: "-")
 }
 
 /** 11~26 이면 그 값, 아니면 null */
@@ -64,6 +69,8 @@ private fun RfChannelInput(current: RfConfig?, readError: String?, text: String,
 @Composable
 fun RfChannelDialog(bleVm: BleViewModel, onDismiss: () -> Unit, onGoBroadcast: () -> Unit) {
     val target = remember { bleVm.connectedTarget() }
+    // 2.3.0 미만 응원봉은 FF05 가 읽기 전용이라 현재 값만 보여 준다
+    val canWrite = remember { bleVm.canWriteRfConfig() }
     var current by remember { mutableStateOf<RfConfig?>(null) }
     var readError by remember { mutableStateOf<String?>(null) }
     var text by remember { mutableStateOf("") }
@@ -135,12 +142,20 @@ fun RfChannelDialog(bleVm: BleViewModel, onDismiss: () -> Unit, onGoBroadcast: (
             title = { Text(Loc.str(R.string.rf_channel_title)) },
             text = {
                 Column {
-                    RfChannelInput(current, readError, text) { text = it; inputError = null }
+                    if (canWrite) {
+                        RfChannelInput(current, readError, text) { text = it; inputError = null }
+                    } else {
+                        Text(
+                            current?.let { Loc.str(R.string.rf_current, it.channel.toString()) } ?: readError ?: Loc.str(R.string.rf_reading),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(Loc.str(R.string.rf_err_fw_old), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
                     inputError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                if (canWrite) TextButton(onClick = {
                     val ch = parseChannel(text)
                     inputError = when {
                         ch == null -> Loc.str(R.string.rf_input_invalid)
@@ -157,7 +172,8 @@ fun RfChannelDialog(bleVm: BleViewModel, onDismiss: () -> Unit, onGoBroadcast: (
 
 /**
  * 중계기 상세 → 응원봉 채널 변경 발송 (FF0A cmdIndex 6/7, 규격 v2.3 §2.7).
- * 발송 중에는 닫을 수 없고, SDK 가 다른 전송을 모두 막는다. 끝나면 중계기 FF05 도 바꿀지 묻는다.
+ * 발송 중에는 닫을 수 없고, SDK 가 다른 전송을 모두 막는다. "완료"(또는 시간 만료) 하면 SDK 가 중계기 FF05 도
+ * 같은 채널로 바꾸고 확인한다. 끝나면 도달 확인 신호(흰색 1초 깜빡임)를 보낼지 묻는다. CANCEL 은 "중단" 때만.
  */
 @Composable
 fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
@@ -166,11 +182,15 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
     var readError by remember { mutableStateOf<String?>(null) }
     var text by remember { mutableStateOf("") }
     var channel by remember {
-        mutableStateOf(if (bleVm.rfBroadcast.value?.state == RfBroadcastStatus.State.RUNNING) bleVm.rfBroadcastChannel else null)
+        mutableStateOf(if (bleVm.rfBroadcast.value?.state?.isEnded == false) bleVm.rfBroadcastChannel else null)
     }
     var inputError by remember { mutableStateOf<String?>(null) }
     var relayWriting by remember { mutableStateOf(false) }
-    var relayResult by remember { mutableStateOf<String?>(null) }
+    /** 중계기 변경을 다시 시도했다가 실패한 사유 */
+    var relayError by remember { mutableStateOf<String?>(null) }
+    var relayRetryOk by remember { mutableStateOf(false) }
+    var confirmSent by remember { mutableStateOf(false) }
+    var confirmFailed by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         bleVm.readRfConfig { r ->
@@ -180,16 +200,26 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
     val close = { bleVm.clearRfBroadcast(); onDismiss() }
     val st = status
     val running = st?.state == RfBroadcastStatus.State.RUNNING
+    val applying = st?.state == RfBroadcastStatus.State.APPLYING_RELAY
+    val busy = running || applying || relayWriting
+    val relayDone = st?.state?.relayApplied == true || relayRetryOk
+    // 중계기 변경만 실패(연결은 살아 있음): 다시 시도할 수 있다
+    val relayFailed = st?.state == RfBroadcastStatus.State.FAILED && st.error != RfConfigError.NOT_CONNECTED
 
     AlertDialog(
-        onDismissRequest = { if (!running && !relayWriting) close() },
-        properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = !running && !relayWriting),
+        onDismissRequest = { if (!busy) close() },
+        properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = !busy),
         title = { Text(Loc.str(R.string.rf_broadcast_title)) },
         text = {
             val ch = channel
             when {
-                relayResult != null -> Text(relayResult!!)
-                relayWriting -> Text(Loc.str(R.string.rf_writing))
+                confirmSent -> Text(Loc.str(R.string.rf_bc_confirm_sent))
+                confirmFailed -> Text(Loc.str(R.string.rf_bc_confirm_failed))
+                relayError != null -> Text(Loc.str(R.string.rf_bc_relay_failed, channel ?: 0, relayError!!))
+                relayWriting || applying -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(Loc.str(R.string.rf_bc_applying, ch ?: 0))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
                 st == null || ch == null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(Loc.str(R.string.rf_bc_intro, parseChannel(text) ?: RfConfig.DEFAULT_CHANNEL), style = MaterialTheme.typography.bodySmall)
                     RfChannelInput(current, readError, text) { text = it; inputError = null }
@@ -203,15 +233,16 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
                     )
                 }
                 st!!.state == RfBroadcastStatus.State.CANCELLED -> Text(Loc.str(R.string.rf_bc_cancelled))
-                st!!.state == RfBroadcastStatus.State.FAILED -> Text(Loc.str(R.string.rf_bc_failed))
-                else -> Text(Loc.str(R.string.rf_bc_ended_relay, ch)) // FINISHED / TIMED_OUT
+                relayDone -> Text(Loc.str(R.string.rf_bc_done, ch))
+                relayFailed -> Text(Loc.str(R.string.rf_bc_relay_failed, ch, rfErrorText(st!!.error, null)))
+                else -> Text(Loc.str(R.string.rf_bc_failed))
             }
         },
         confirmButton = {
             val ch = channel
             when {
-                relayResult != null -> TextButton(onClick = close) { Text(Loc.str(R.string.rf_close)) }
-                relayWriting -> {}
+                confirmSent || confirmFailed -> TextButton(onClick = close) { Text(Loc.str(R.string.rf_close)) }
+                relayWriting || applying -> {}
                 st == null || ch == null -> TextButton(onClick = {
                     val c = parseChannel(text)
                     inputError = when {
@@ -224,29 +255,29 @@ fun RfBroadcastDialog(bleVm: BleViewModel, onDismiss: () -> Unit) {
                     }
                 }) { Text(Loc.str(R.string.rf_bc_start)) }
                 running -> TextButton(onClick = { bleVm.finishRfBroadcast() }) { Text(Loc.str(R.string.rf_bc_finish)) }
-                st!!.state == RfBroadcastStatus.State.FINISHED || st!!.state == RfBroadcastStatus.State.TIMED_OUT ->
-                    TextButton(onClick = {
-                        relayWriting = true
-                        bleVm.writeRfConfig(ch!!) { r ->
-                            relayWriting = false
-                            relayResult = r.fold(
-                                onSuccess = { Loc.str(R.string.rf_done, it.channel) + "\n\n" + Loc.str(R.string.rf_done_relay_note) },
-                                onFailure = { rfErrorText(it) }
-                            )
-                        }
-                    }) { Text(Loc.str(R.string.rf_bc_change_relay)) }
+                relayDone -> TextButton(onClick = {
+                    confirmSent = bleVm.sendRfConfirmEffect()
+                    confirmFailed = !confirmSent
+                }) { Text(Loc.str(R.string.rf_bc_confirm_send)) }
+                relayFailed || relayError != null -> TextButton(onClick = {
+                    relayWriting = true
+                    relayError = null
+                    bleVm.writeRfConfig(ch!!) { r ->
+                        relayWriting = false
+                        r.onSuccess { relayRetryOk = true }.onFailure { relayError = rfErrorText(it) }
+                    }
+                }) { Text(Loc.str(R.string.rf_retry)) }
                 else -> TextButton(onClick = close) { Text(Loc.str(R.string.rf_close)) }
             }
         },
         dismissButton = {
             when {
-                relayResult != null || relayWriting -> {}
+                confirmSent || confirmFailed || relayWriting || applying -> {}
                 st == null || channel == null -> TextButton(onClick = close) { Text(Loc.str(R.string.rf_cancel)) }
                 running -> TextButton(onClick = { bleVm.cancelRfBroadcast() }) {
                     Text(Loc.str(R.string.rf_bc_abort), color = MaterialTheme.colorScheme.error)
                 }
-                st!!.state == RfBroadcastStatus.State.FINISHED || st!!.state == RfBroadcastStatus.State.TIMED_OUT ->
-                    TextButton(onClick = close) { Text(Loc.str(R.string.rf_bc_later)) }
+                relayDone || relayFailed || relayError != null -> TextButton(onClick = close) { Text(Loc.str(R.string.rf_close)) }
                 else -> {}
             }
         }

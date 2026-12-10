@@ -734,8 +734,7 @@ Change to channel %1$d?</string>
     <string name="rf_done">Changed to channel %1$d.</string>
     <string name="rf_done_relay_note">If you use repeaters, change them to the same channel too.</string>
     <string name="rf_done_wand_note">Applies from the next RF-mode start.</string>
-    <string name="rf_err_pairing">Channel settings need pairing. Allow the pairing request, then try again.
-If it keeps failing, remove this device in the phone\'s Bluetooth settings and connect again.</string>
+    <string name="rf_err_pairing">Channel settings need pairing. Allow the pairing request, then try again.</string>
     <string name="rf_err_unsupported">This device does not support channel settings (firmware 2.3 or later needed).</string>
     <string name="rf_err_mismatch">The new value could not be confirmed on the device. Please try again.</string>
     <string name="rf_err_other">Channel setting failed: %1$s</string>
@@ -746,11 +745,16 @@ While sending, all other transmissions stop. Keep the app on screen.</string>
 Press each light stick\'s button to confirm.</string>
     <string name="rf_bc_finish">Done</string>
     <string name="rf_bc_abort">Stop</string>
-    <string name="rf_bc_ended_relay">Sending finished. Light sticks whose button was pressed moved to channel %1$d.
-Change the relay to channel %1$d now?</string>
-    <string name="rf_bc_change_relay">Change relay</string>
-    <string name="rf_bc_later">Later</string>
     <string name="rf_bc_cancelled">Sending stopped. The light sticks stay on their current channel.</string>
     <string name="rf_bc_failed">Sending stopped because the connection was lost.</string>
     <string name="rf_bc_start_failed">Could not start sending.</string>
+    <string name="ble_bond_mismatch">The pairing with this device no longer matches (the device erased its pairing).\nRemove this device in the phone\'s Bluetooth settings and connect again.</string>
+    <string name="rf_err_fw_old">The channel can be changed only on light sticks with firmware 2.3.0 or later.</string>
+    <string name="rf_bc_applying">Sending finished. Changing the relay to channel %1$d…\nAllow the pairing request if it appears.</string>
+    <string name="rf_bc_done">Light sticks whose button was pressed and the relay moved to channel %1$d.\nIf you use repeaters, change them to the same channel too.\n\nSend a reach check (white blink for 1 s)?</string>
+    <string name="rf_bc_relay_failed">Sending finished, but the relay could not be changed to channel %1$d.\n%2$s\n\nTry again?</string>
+    <string name="rf_retry">Retry</string>
+    <string name="rf_bc_confirm_send">Send check</string>
+    <string name="rf_bc_confirm_sent">Check sent. Light sticks on the new channel should blink white for 1 s.</string>
+    <string name="rf_bc_confirm_failed">Could not send the check.</string>
 </resources>

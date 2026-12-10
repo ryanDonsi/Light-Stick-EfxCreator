@@ -391,7 +391,8 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
             if (_connectingMac.value == device.mac) _connectingMac.value = null
             if (outcome != null) {
                 if (outcome is java.util.concurrent.TimeoutException) runCatching { device.disconnect() }
-                _message.value = Loc.str(R.string.ble_view_model_5, outcome.message)
+                _message.value = if (outcome is com.lightstick.device.BondMismatchException) Loc.str(R.string.ble_bond_mismatch)
+                    else Loc.str(R.string.ble_view_model_5, outcome.message)
                 return@launch
             }
             _connected.value = device
@@ -487,7 +488,18 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
     fun isRfConfigSupported(): Boolean =
         runCatching { connectedOrNull()?.isRfConfigSupported() == true }.getOrDefault(false)
 
-    /** FF05 읽기. 처음 접근하면 시스템 페어링 창이 뜰 수 있다 */
+    /** FF05 를 쓸 수 있는가: FF05 가 있고, 응원봉이면 펌웨어 2.3.0 이상 (2.2 응원봉은 읽기 전용) */
+    fun canWriteRfConfig(): Boolean =
+        runCatching { connectedOrNull()?.canWriteRfConfig() == true }.getOrDefault(false)
+
+    /** 채널 변경 뒤 도달 확인 신호: 흰색 blink 1초 (운영자에게 물어본 뒤 보낸다) */
+    fun sendRfConfirmEffect(): Boolean {
+        val device = connectedOrNull() ?: return false
+        if (!hasPermissions()) return false
+        return runCatching { device.sendRfConfigConfirmEffect() }.getOrDefault(false)
+    }
+
+    /** FF05 읽기. 암호화가 필요하면 SDK 가 페어링(시스템 창) 후 한 번 다시 시도한다 */
     fun readRfConfig(onResult: (Result<RfConfig>) -> Unit) {
         val device = connectedOrNull() ?: return onResult(Result.failure(IllegalStateException("not connected")))
         if (!hasPermissions()) return onResult(Result.failure(SecurityException("BLUETOOTH_CONNECT")))
@@ -522,7 +534,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         return ok
     }
 
-    /** 정상 완료: ANNOUNCE 중지(응원봉은 5초 뒤 스스로 대기 해제) */
+    /** 정상 완료: ANNOUNCE 중지(응원봉은 5초 뒤 스스로 대기 해제) → SDK 가 중계기 FF05 도 같은 채널로 바꾼다 */
     fun finishRfBroadcast() {
         connectedOrNull()?.let { runCatching { it.finishRfConfigBroadcast() } }
     }
@@ -561,14 +573,15 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
      * 이벤트를 놓친 경우를 대비해 30초마다 연결을 한 번 더 확인하고 배터리도 다시 읽는다.
      */
     /** 연결이 끊긴 것을 알아챘을 때 (어느 경로로 알았는지 로그로 남긴다) */
-    private fun onConnectionLost(device: Device, via: String) {
+    private fun onConnectionLost(device: Device, via: String, bondMismatch: Boolean = false) {
         if (_connected.value?.mac != device.mac) return
         if (smpOtaMac == device.mac) {
             Log.d(TAG, "connection closed for SMP update: ${device.mac} (via $via) — reconnect after it ends")
             return
         }
         Log.d(TAG, "connection lost: ${device.mac} (via $via)")
-        _message.value = Loc.str(R.string.ble_view_model_6, device.name ?: device.mac)
+        _message.value = if (bondMismatch) Loc.str(R.string.ble_bond_mismatch)
+            else Loc.str(R.string.ble_view_model_6, device.name ?: device.mac)
         clearConnectionState()
     }
 
@@ -587,7 +600,11 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
                     // 목록에서 사라진 것(null)도 끊김으로 본다: 앱이 직접 끊으면 SDK 가 기기 정보를 지워 목록에서 빠질 수 있다.
                     .dropWhile { it == null || it is ConnectionState.Disconnected }
                     .first { it == null || it is ConnectionState.Disconnected }
-                onConnectionLost(device, "state flow")
+                    .let { last ->
+                        val mismatch = (last as? ConnectionState.Disconnected)?.reason ==
+                            ConnectionState.DisconnectReason.BOND_MISMATCH
+                        onConnectionLost(device, "state flow", mismatch)
+                    }
             }
             launch {
                 // 상대 앱(Music) 해제 알림으로 이 앱이 연결을 끊었으면 바로 정리한다
