@@ -16,6 +16,7 @@ import com.efxcreator.model.EfxDurations
 import com.efxcreator.model.EfxMoves
 import com.efxcreator.model.EfxResize
 import com.efxcreator.model.EfxOverwrite
+import com.efxcreator.model.PaletteRecolor
 import com.lightstick.efx.Efx
 import com.lightstick.efx.EfxBody
 import com.lightstick.efx.EfxEntry
@@ -505,6 +506,22 @@ class EfxEditViewModel(application: Application) : AndroidViewModel(application)
         val others = list.filterIndexed { i, _ -> i != index }
         _editingEntry.value = null
         commitDraft(EfxOverwrite.apply(others, updatedEntry, overwrite).entries)
+    }
+
+    /**
+     * 곡의 팔레트를 바꿀 때 이미 놓인 이펙트의 색도 바로 새 팔레트로 바꾼다 ([PaletteRecolor]).
+     * 실행 취소 한 번으로 되돌린다. 색이 바뀐 이펙트 수를 돌려준다.
+     */
+    fun recolorTimeline(map: Map<com.lightstick.types.Color, com.lightstick.types.Color>): Int {
+        val current = _efx.value ?: return 0
+        val before = current.body.entries
+        val updated = PaletteRecolor.recolor(before, map)
+        val changed = updated.indices.count { updated[it] !== before[it] }
+        if (changed > 0) {
+            _editingEntry.value = null
+            commitDraft(updated, keepDurations = true)
+        }
+        return changed
     }
 
     /** 선택한 여러 이펙트를 한 번에 지운다 (실행 취소 한 번으로 되돌린다) */

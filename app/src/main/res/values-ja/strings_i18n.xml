@@ -698,4 +698,66 @@
     <string name="system_off_confirm_title">電源オフ</string>
     <string name="system_off_confirm_text">信号が届くすべての応援棒の電源が切れます。\n電源が切れた応援棒はアプリから再度オンにできず、応援棒のボタンで直接オンにする必要があります。\n\n電源を切りますか?</string>
     <string name="system_off_confirm_ok">電源オフ</string>
+    <string name="ota_issue_not_relay_image">中継器・リピーター用のファームウェアファイル(署名済み .bin)ではありません。\nペンライト用のファイルか、誤ったファイルです。</string>
+    <string name="ota_issue_relay_image_for_wand">中継器・リピーター用のファームウェアファイルです。\nペンライトには書き込めません。</string>
+    <string name="ota_issue_target_mismatch">%1$s用のファイルです。\n接続中の機器は%2$sです。</string>
+    <string name="ota_issue_name_version_mismatch">ファイル名のバージョン(%1$s)とファームウェアイメージのバージョン(%2$s)が異なります。\nファイルを確認してください。</string>
+    <string name="ota_target_unverified">ファイル名に RL/RP がないため、対象機器を確認できません。\n中継器とリピーターのファイルを取り違えていないか確認してください。</string>
+    <string name="ota_target_rl">中継器(RL)</string>
+    <string name="ota_target_rp">リピーター(RP)</string>
+    <string name="ota_target_wand">ペンライト</string>
+    <string name="rf_channel_title">RF チャンネル</string>
+    <string name="rf_channel_desc">この機器の 802.15.4 チャンネルを確認・変更します</string>
+    <string name="rf_broadcast_title">ペンライトへチャンネル変更を送信</string>
+    <string name="rf_broadcast_desc">中継器を通してペンライトのチャンネルを一括で変更します</string>
+    <string name="rf_current">現在のチャンネル: %1$s</string>
+    <string name="rf_reading">現在のチャンネルを読み取り中…</string>
+    <string name="rf_input_label">新しいチャンネル (11~26)</string>
+    <string name="rf_input_invalid">チャンネルは 11~26 の範囲で入力してください。</string>
+    <string name="rf_same_channel">すでにチャンネル %1$d です。</string>
+    <string name="rf_apply">適用</string>
+    <string name="rf_cancel">キャンセル</string>
+    <string name="rf_close">閉じる</string>
+    <string name="rf_continue">続行</string>
+    <string name="rf_go_broadcast">チャンネル変更送信へ</string>
+    <string name="rf_confirm_relay">中継器とペンライトのチャンネルが異なるとペンライトは動作しません。
+先に「ペンライトへチャンネル変更を送信」でペンライトを変更してから中継器を変更してください。
+
+中継器をチャンネル %1$d に変更しますか？</string>
+    <string name="rf_confirm_repeater">リピーターは中継器と同じチャンネルでなければ信号を中継しません。
+
+リピーターをチャンネル %1$d に変更しますか？</string>
+    <string name="rf_confirm_wand">ペンライトは次に RF モードで起動したときから新しいチャンネルになります。
+
+チャンネル %1$d に変更しますか？</string>
+    <string name="rf_writing">チャンネルを変更中…</string>
+    <string name="rf_done">チャンネル %1$d に変更しました。</string>
+    <string name="rf_done_relay_note">リピーターを使っている場合は、リピーターも同じチャンネルに変更してください。</string>
+    <string name="rf_done_wand_note">次回 RF モード起動時から適用されます。</string>
+    <string name="rf_err_pairing">チャンネル設定にはペアリングが必要です。ペアリング要求を許可してから再試行してください。</string>
+    <string name="rf_err_unsupported">この機器はチャンネル設定に対応していません（ファームウェア 2.3 以上が必要）。</string>
+    <string name="rf_err_mismatch">機器で新しい値を確認できませんでした。もう一度お試しください。</string>
+    <string name="rf_err_other">チャンネル設定に失敗しました: %1$s</string>
+    <string name="rf_bc_intro">中継器が現在のチャンネルで「チャンネル %1$d へ移動」を送信します。ペンライトが白く速く点滅したらボタンを押して確定してください。
+送信中は他の送信がすべて止まります。アプリを画面に表示したままにしてください。</string>
+    <string name="rf_bc_start">送信開始</string>
+    <string name="rf_bc_running">チャンネル %1$d を送信中 · 残り %2$d 秒
+ペンライトのボタンを押して確定してください。</string>
+    <string name="rf_bc_finish">完了</string>
+    <string name="rf_bc_abort">中止</string>
+    <string name="rf_bc_cancelled">送信を中止しました。ペンライトは元のチャンネルのままです。</string>
+    <string name="rf_bc_failed">接続が切れたため送信が止まりました。</string>
+    <string name="rf_bc_start_failed">送信を開始できませんでした。</string>
+    <string name="ble_bond_mismatch">このデバイスとのペアリング情報が一致しません（デバイス側のペアリングが消去されました）。\nスマートフォンのBluetooth設定でこのデバイスを削除してから再接続してください。</string>
+    <string name="rf_err_fw_old">チャンネルを変更できるのはファームウェア2.3.0以上のペンライトのみです。</string>
+    <string name="rf_bc_applying">中継器をチャンネル%1$dに変更中…\nペアリング要求が表示されたら許可してください。</string>
+    <string name="rf_bc_done">ボタンを押したペンライトと中継器がチャンネル%1$dに移動しました。\nリピーターを使っている場合は、リピーターも同じチャンネルに変更してください。</string>
+    <string name="rf_bc_relay_failed">ペンライトへの送信は終わりましたが、中継器をチャンネル%1$dに変更できませんでした。\n%2$s\n\n再試行しますか？</string>
+    <string name="rf_retry">再試行</string>
+    <string name="rf_bc_ask_continue">送信が終わりました。ボタンを押したペンライトはチャンネル%1$dに移動しました。\n\n続けて中継器をチャンネル%1$dに変更し、到達確認信号（白色1秒点滅）を送りますか？</string>
+    <string name="rf_bc_continue">続けて実行</string>
+    <string name="rf_bc_later">後で</string>
+    <string name="rf_bc_confirm_send">確認信号を送る</string>
+    <string name="rf_bc_confirm_sent">確認信号を送りました。新しいチャンネルのペンライトが白色で1秒点滅すれば正常です。</string>
+    <string name="rf_bc_confirm_failed">確認信号を送れませんでした。</string>
 </resources>

@@ -1,5 +1,7 @@
 package com.efxcreator.viewmodel
 
+import com.lightstick.device.RfBroadcastStatus
+import com.lightstick.device.RfConfig
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
@@ -17,6 +19,10 @@ import android.net.Uri
 import com.efxcreator.core.FirmwareVersionParser
 import com.efxcreator.data.PreferencesManager
 import com.lightstick.device.Device
+import com.lightstick.ota.OtaManager
+import com.lightstick.ota.OtaType
+import com.efxcreator.core.OtaFileCheck
+import android.provider.OpenableColumns
 import com.lightstick.device.DeviceInfo
 import com.lightstick.device.DeviceMode
 import com.lightstick.types.Color as LsColor
@@ -104,20 +110,29 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
     /** 자동 연결로 등록된 기기 (mac, 이름) */
     val autoConnectDevices: StateFlow<List<Pair<String, String?>>> = _autoConnectDevices.asStateFlow()
 
-    /** 이 기기로 앱이 공연 모드(SHOW_ENTER)를 켠 상태인가. 응원봉은 재부팅하면 해제되므로 앱이 보낸 것만 표시한다 */
-    private val _showMode = MutableStateFlow(false)
-    val showMode: StateFlow<Boolean> = _showMode.asStateFlow()
-
     private val _otaProgress = MutableStateFlow<Int?>(null)
     /** OTA 진행률(0~100). 진행 중이 아니면 null */
     val otaProgress: StateFlow<Int?> = _otaProgress.asStateFlow()
 
-    /** 펌웨어 파일 확인 결과: [fileVersion] 이 null 이면 파일에서 버전을 읽지 못한 것 */
-    data class OtaCheck(val fileVersion: String?, val deviceVersion: String, val updateAvailable: Boolean)
+    /**
+     * 펌웨어 파일 확인 결과: [fileVersion] 이 null 이면 파일에서 버전을 읽지 못한 것.
+     * [issue] 가 있으면 이 기기에 맞지 않는 파일이라 진행하지 않는다. [targetUnverified] 는 중계기·리피터인데
+     * 파일 이름에 RL/RP 가 없어 대상을 확인하지 못한 경우(경고만).
+     */
+    data class OtaCheck(
+        val fileVersion: String?,
+        val deviceVersion: String,
+        val updateAvailable: Boolean,
+        val issue: OtaFileCheck.Issue? = null,
+        val targetUnverified: Boolean = false
+    )
 
     private val _otaCheck = MutableStateFlow<OtaCheck?>(null)
     val otaCheck: StateFlow<OtaCheck?> = _otaCheck.asStateFlow()
     private var pendingFirmware: ByteArray? = null
+
+    /** 중계기·리피터 SMP 업데이트 중인 기기. SDK 가 그 동안 연결을 끊으므로 끊김을 '연결 끊김'으로 처리하지 않는다 */
+    @Volatile private var smpOtaMac: String? = null
 
     private var scanJob: Job? = null
     private var monitorJob: Job? = null
@@ -141,6 +156,8 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         private const val MONITOR_FALLBACK_MS = 30_000L
         /** 연결을 끊기 전에 SHOW_EXIT 가 나갈 시간 */
         private const val SHOW_EXIT_DISCONNECT_DELAY_MS = 300L
+        /** 연결 직후 전체 blink 시간 (Music 의 연결 효과와 같다) */
+        private const val CONNECTION_BLINK_MS = 1_200L
 
         /** 현재 OS 버전에서 요청해야 하는 BLE 런타임 권한 */
         fun requiredPermissions(): Array<String> =
@@ -267,6 +284,7 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _connected.value = device
                 startMonitoring(device)
+                sendConnectionBlink(device)
                 _message.value = Loc.str(R.string.ble_view_model_4, device.name ?: name ?: device.mac)
                 break
             }
@@ -373,11 +391,13 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
             if (_connectingMac.value == device.mac) _connectingMac.value = null
             if (outcome != null) {
                 if (outcome is java.util.concurrent.TimeoutException) runCatching { device.disconnect() }
-                _message.value = Loc.str(R.string.ble_view_model_5, outcome.message)
+                _message.value = if (outcome is com.lightstick.device.BondMismatchException) Loc.str(R.string.ble_bond_mismatch)
+                    else Loc.str(R.string.ble_view_model_5, outcome.message)
                 return@launch
             }
             _connected.value = device
             startMonitoring(device)
+            sendConnectionBlink(device)
             _message.value = Loc.str(R.string.ble_view_model_4, device.name ?: device.mac)
         }
     }
@@ -388,8 +408,9 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         userDisconnectedMacs += device.mac
         autoConnectJob?.cancel()
         adoptJob?.cancel()
-        // 공연 모드를 켠 상태면 해제를 먼저 보낸다. 연결이 끊긴 뒤에는 FF0A 를 쓸 수 없고 공연 모드는 재부팅까지 남는다.
-        val exitSent = sendShowExitIfNeeded(device)
+        // 잠금 해제(SHOW_EXIT)를 먼저 보낸다. v2.3 응원봉은 payload 를 받으면 버튼이 잠기고(연결 직후 blink 포함),
+        // 연결이 끊긴 뒤에는 FF0A 를 쓸 수 없다. v2.3 중계기는 끊기고 10초 뒤 스스로도 보내지만 구 중계기는 보내지 않는다.
+        val exitSent = sendShowExitBeforeDisconnect(device)
         // 끊은 뒤에 알린다: 사용자가 직접 해제한 것이므로 같은 기기를 쥐고 있는 다른 앱(Music)에도 알린다
         val gattDisconnect = {
             if (hasPermissions()) runCatching { device.stopTimeline(); device.disconnect() }
@@ -411,34 +432,26 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { _connected.value?.supportsControl() == true }.getOrDefault(false)
 
     /**
-     * 공연 모드 토글(SHOW_ENTER / SHOW_EXIT). 공연 모드 중에는 응원봉이 전원 버튼 외의 버튼 입력을 무시한다.
-     * 신호가 닿는 모든 응원봉이 대상(groupMask=0)이고, 명령은 멱등이라 상태가 어긋나 있어도 다시 보내면 맞춰진다.
-     * @return 전송을 제출했으면 true (이때만 표시 상태를 바꾼다)
-     */
-    fun toggleShowMode(enabled: Boolean): Boolean {
-        val device = connectedOrNull() ?: return false
-        if (_otaProgress.value != null) { Log.w(TAG, "toggleShowMode 무시: OTA 진행 중"); return false }
-        if (!isControlSupported()) { Log.w(TAG, "toggleShowMode 무시: FF0A 미지원(펌웨어 < 2.200)"); return false }
-        val ok = runCatching { if (enabled) device.showEnter() else device.showExit() }.getOrDefault(false)
-        Log.i(TAG, "${if (enabled) "SHOW_ENTER" else "SHOW_EXIT"} ${device.mac} → $ok")
-        if (ok) _showMode.value = enabled
-        return ok
-    }
-
-    /**
-     * 어플리케이션 제어 해제 = SHOW_EXIT (공연 모드 OFF 와 같다). 앱이 켰는지와 관계없이 보낸다.
+     * 어플리케이션 제어 해제 = SHOW_EXIT (v2.3: 잠금 해제, LOCKED → IDLE). 규격 v2.3 에서 공연 모드(SHOW_ENTER)는
+     * 폐지되어 앱은 보내지 않는다 — 응원봉은 payload 를 받으면 스스로 버튼을 잠근다.
      * 신호가 닿는 모든 응원봉이 대상(groupMask=0)이고 멱등이라 여러 번 눌러도 안전하다.
      */
     fun releaseAppControl(): Boolean {
-        val ok = toggleShowMode(false)
+        val device = connectedOrNull()
+        val ok = when {
+            device == null -> false
+            _otaProgress.value != null -> { Log.w(TAG, "releaseAppControl 무시: OTA 진행 중"); false }
+            !isControlSupported() -> { Log.w(TAG, "releaseAppControl 무시: FF0A 미지원(펌웨어 < 2.200)"); false }
+            else -> runCatching { device.showExit() }.getOrDefault(false)
+        }
+        Log.i(TAG, "SHOW_EXIT ${device?.mac} → $ok")
         _message.value = Loc.str(if (ok) R.string.release_app_control_done else R.string.release_app_control_failed)
         return ok
     }
 
-    /** 앱이 공연 모드를 켠 기기면 연결을 끊기 전에 SHOW_EXIT 를 보낸다. 전송을 제출했으면 true */
-    private fun sendShowExitIfNeeded(device: Device): Boolean {
-        if (!_showMode.value) return false
-        _showMode.value = false
+    /** 사용자가 연결을 끊기 전에 SHOW_EXIT(잠금 해제)를 보낸다. 전송을 제출했으면 true */
+    private fun sendShowExitBeforeDisconnect(device: Device): Boolean {
+        if (_otaProgress.value != null) return false
         return runCatching { hasPermissions() && device.supportsControl() && device.showExit() }
             .onFailure { Log.e(TAG, "연결 해제 전 SHOW_EXIT 실패: ${it.message}") }
             .getOrDefault(false)
@@ -459,13 +472,90 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         return ok
     }
 
+    // ── RF 채널 (FF05 직접 변경, FF0A 6/7 채널 변경 발송 — 규격 v2.3 §2.7, §2.9) ──────────
+
+    private val _rfBroadcast = MutableStateFlow<RfBroadcastStatus?>(null)
+    /** 진행 중이거나 막 끝난 채널 변경 발송. null 이면 발송 화면이 없다 */
+    val rfBroadcast: StateFlow<RfBroadcastStatus?> = _rfBroadcast.asStateFlow()
+    /** 진행 중인 발송의 새 채널 (발송 화면을 다시 열 때 쓴다) */
+    var rfBroadcastChannel: Int? = null
+        private set
+
+    /** 연결된 기기의 종류(이름 접미사 RL/RP/GL·LS). 모르면 null */
+    fun connectedTarget(): OtaFileCheck.Target? = OtaFileCheck.deviceTarget(connectedOrNull()?.name)
+
+    /** 연결된 기기에 FF05(RF 설정)가 있는가 — 중계기·리피터, v2.3 응원봉(BLE 모드) */
+    fun isRfConfigSupported(): Boolean =
+        runCatching { connectedOrNull()?.isRfConfigSupported() == true }.getOrDefault(false)
+
+    /** FF05 를 쓸 수 있는가: FF05 가 있고, 응원봉이면 펌웨어 2.3.0 이상 (2.2 응원봉은 읽기 전용) */
+    fun canWriteRfConfig(): Boolean =
+        runCatching { connectedOrNull()?.canWriteRfConfig() == true }.getOrDefault(false)
+
+    /** 채널 변경 뒤 도달 확인 신호: 흰색 blink 1초 (운영자에게 물어본 뒤 보낸다) */
+    fun sendRfConfirmEffect(): Boolean {
+        val device = connectedOrNull() ?: return false
+        if (!hasPermissions()) return false
+        return runCatching { device.sendRfConfigConfirmEffect() }.getOrDefault(false)
+    }
+
+    /** FF05 읽기. 암호화가 필요하면 SDK 가 페어링(시스템 창) 후 한 번 다시 시도한다 */
+    fun readRfConfig(onResult: (Result<RfConfig>) -> Unit) {
+        val device = connectedOrNull() ?: return onResult(Result.failure(IllegalStateException("not connected")))
+        if (!hasPermissions()) return onResult(Result.failure(SecurityException("BLUETOOTH_CONNECT")))
+        runCatching { device.readRfConfig(onResult) }.onFailure { onResult(Result.failure(it)) }
+    }
+
+    /** FF05 쓰기 → 다시 읽어 확인. PAN 은 기본값(0x0011) 고정 */
+    fun writeRfConfig(channel: Int, onResult: (Result<RfConfig>) -> Unit) {
+        val device = connectedOrNull() ?: return onResult(Result.failure(IllegalStateException("not connected")))
+        if (!hasPermissions()) return onResult(Result.failure(SecurityException("BLUETOOTH_CONNECT")))
+        val config = runCatching { RfConfig(channel) }.getOrElse { return onResult(Result.failure(it)) }
+        Log.i(TAG, "FF05 write ${device.mac} → $config")
+        runCatching { device.writeRfConfig(config, onResult) }.onFailure { onResult(Result.failure(it)) }
+    }
+
+    /**
+     * 채널 변경 발송 시작(중계기 전용). SDK 가 500ms 마다 ANNOUNCE 를 보내고, 발송 중에는 다른 전송을 막는다.
+     * 시작했으면 true
+     */
+    fun startRfBroadcast(channel: Int): Boolean {
+        val device = connectedOrNull() ?: return false
+        if (!hasPermissions() || _otaProgress.value != null) return false
+        val config = runCatching { RfConfig(channel) }.getOrNull() ?: return false
+        stopPatternTest()
+        val ok = runCatching {
+            device.startRfConfigBroadcast(config) { status ->
+                if (_connected.value?.mac == device.mac) _rfBroadcast.value = status
+            }
+        }.getOrDefault(false)
+        Log.i(TAG, "RF broadcast start ${device.mac} $config → $ok")
+        if (ok) rfBroadcastChannel = channel
+        return ok
+    }
+
+    /** 정상 완료: ANNOUNCE 중지(응원봉은 5초 뒤 스스로 대기 해제). 중계기 채널은 그대로 — 이어서 할지는 화면이 묻는다 */
+    fun finishRfBroadcast() {
+        connectedOrNull()?.let { runCatching { it.finishRfConfigBroadcast() } }
+    }
+
+    /** 중단: CANCEL 3회 → 대기 중인 응원봉이 바로 원래대로 */
+    fun cancelRfBroadcast() {
+        connectedOrNull()?.let { runCatching { it.cancelRfConfigBroadcast() } }
+    }
+
+    /** 발송 화면을 닫는다(끝난 발송 상태를 지운다) */
+    fun clearRfBroadcast() {
+        if (_rfBroadcast.value?.state?.isEnded != false) _rfBroadcast.value = null
+    }
+
     private fun clearConnectionState() {
         monitorJob?.cancel()
         findJob?.cancel()
         patternJob?.cancel()
         _patternTesting.value = false
-        _showMode.value = false
         _connected.value = null
+        _rfBroadcast.value = null
         _info.value = null
         _battery.value = null
         _groupAllowed.value = true
@@ -483,10 +573,15 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
      * 이벤트를 놓친 경우를 대비해 30초마다 연결을 한 번 더 확인하고 배터리도 다시 읽는다.
      */
     /** 연결이 끊긴 것을 알아챘을 때 (어느 경로로 알았는지 로그로 남긴다) */
-    private fun onConnectionLost(device: Device, via: String) {
+    private fun onConnectionLost(device: Device, via: String, bondMismatch: Boolean = false) {
         if (_connected.value?.mac != device.mac) return
+        if (smpOtaMac == device.mac) {
+            Log.d(TAG, "connection closed for SMP update: ${device.mac} (via $via) — reconnect after it ends")
+            return
+        }
         Log.d(TAG, "connection lost: ${device.mac} (via $via)")
-        _message.value = Loc.str(R.string.ble_view_model_6, device.name ?: device.mac)
+        _message.value = if (bondMismatch) Loc.str(R.string.ble_bond_mismatch)
+            else Loc.str(R.string.ble_view_model_6, device.name ?: device.mac)
         clearConnectionState()
     }
 
@@ -505,7 +600,11 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
                     // 목록에서 사라진 것(null)도 끊김으로 본다: 앱이 직접 끊으면 SDK 가 기기 정보를 지워 목록에서 빠질 수 있다.
                     .dropWhile { it == null || it is ConnectionState.Disconnected }
                     .first { it == null || it is ConnectionState.Disconnected }
-                onConnectionLost(device, "state flow")
+                    .let { last ->
+                        val mismatch = (last as? ConnectionState.Disconnected)?.reason ==
+                            ConnectionState.DisconnectReason.BOND_MISMATCH
+                        onConnectionLost(device, "state flow", mismatch)
+                    }
             }
             launch {
                 // 상대 앱(Music) 해제 알림으로 이 앱이 연결을 끊었으면 바로 정리한다
@@ -621,6 +720,29 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
     private fun LSEffectPayload.withNextEffectIndex(): LSEffectPayload = copy(effectIndex = nextEffectIndex())
 
     // ── 기기 관리: FIND / 그룹 배정 ──────────────────────────────
+
+    /**
+     * 연결 직후 전체 blink (규격 v2.3 §2.6.5 운영 규칙): 신호가 닿는 모든 응원봉(groupMask=0)을 흰색으로 1.2초
+     * 깜빡인 뒤 켜 둔다 — Music 의 연결 효과와 같다. 이 payload 로 v2.3 응원봉은 버튼이 잠기고(LOCKED),
+     * 앱 연결이 끊기면 v2.3 중계기가 10초 뒤 SHOW_EXIT 로 풀어 준다. 다른 앱에서 이어받은 연결에는 보내지 않는다.
+     */
+    private fun sendConnectionBlink(device: Device) {
+        findJob?.cancel()
+        findJob = viewModelScope.launch {
+            val white = Colors.WHITE
+            val blink = LSEffectPayload(
+                effectType = EffectType.BLINK, color = white, backgroundColor = LsColor(0, 0, 0),
+                period = 3, spf = 100, fade = 100, randomColor = 0, randomDelay = 0,
+                duration = 0, effectIndex = 0
+            )
+            if (!hasPermissions()) return@launch
+            runCatching { device.sendEffect(blink.withNextEffectIndex()) }
+            delay(CONNECTION_BLINK_MS)
+            if (_connected.value?.mac == device.mac && hasPermissions()) {
+                runCatching { device.sendEffect(blink.copy(effectType = EffectType.ON, period = 0).withNextEffectIndex()) }
+            }
+        }
+    }
 
     /** 연결한 기기를 찾을 수 있게 3초간 흰색을 빠르게 깜빡인 뒤 켜 둔다 */
     private var findJob: Job? = null
@@ -750,26 +872,54 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
 
     // ── 기기 관리: OTA ───────────────────────────────────────────
 
-    /** 펌웨어 파일을 읽어 현재 버전과 비교한 결과를 [otaCheck] 에 올린다 */
+    /**
+     * 펌웨어 파일을 읽어 이 기기에 맞는 파일인지(응원봉 Telink / 중계기·리피터 MCUboot, 파일 이름의 RL·RP와 버전)
+     * 확인하고 현재 버전과 비교한 결과를 [otaCheck] 에 올린다 (규격 v2.3 §4.9.5-1, §4.9.7).
+     */
     fun checkFirmware(uri: Uri) {
+        val device = connectedOrNull() ?: return
         viewModelScope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            val (bytes, fileName) = withContext(Dispatchers.IO) {
+                val b = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                val n = runCatching {
+                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                }.getOrNull() ?: uri.lastPathSegment
+                b to n
             }
             if (bytes == null) {
                 _message.value = Loc.str(R.string.ble_view_model_10)
                 return@launch
             }
             val deviceVersion = _info.value?.firmwareRevision.orEmpty().trim()
-            val fileVersion = FirmwareVersionParser.parseFromBytes(bytes)
-            pendingFirmware = bytes
+            val isSmp = isSmpDevice(device)
+            val result = OtaFileCheck.check(
+                fileName = fileName,
+                deviceName = device.name ?: _info.value?.deviceName,
+                isSmpDevice = isSmp,
+                imageVersion = OtaManager.readImageVersion(bytes),
+                fallbackVersion = if (isSmp) null else FirmwareVersionParser.parseFromBytes(bytes)
+            )
+            Log.i(TAG, "OTA file check: name=$fileName smp=$isSmp -> $result")
+            val fileVersion = result.fileVersion
+            pendingFirmware = if (result.blocking == null) bytes else null
             _otaCheck.value = OtaCheck(
                 fileVersion = fileVersion,
                 deviceVersion = deviceVersion,
-                updateAvailable = fileVersion == null || FirmwareVersionParser.isNewerVersion(fileVersion, deviceVersion)
+                updateAvailable = fileVersion == null || FirmwareVersionParser.isNewerVersion(fileVersion, deviceVersion),
+                issue = result.blocking,
+                targetUnverified = result.targetUnverified
             )
         }
     }
+
+    /** 중계기·리피터(SMP 업데이트 대상)인가: GATT 서비스로 판단하고, 모르면 이름 접미사(RL/RP)로 본다 */
+    private fun isSmpDevice(device: Device): Boolean =
+        when (runCatching { OtaManager.detectOtaType(device) }.getOrNull()) {
+            OtaType.NORDIC_SMP -> true
+            OtaType.TELINK -> false
+            else -> OtaFileCheck.deviceTarget(device.name).let { it == OtaFileCheck.Target.RL || it == OtaFileCheck.Target.RP }
+        }
 
     fun clearOtaCheck() {
         _otaCheck.value = null
@@ -781,6 +931,10 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
         pendingFirmware = null
         _otaCheck.value = null
         _otaProgress.value = 0
+        // 중계기·리피터(SMP): SDK 가 연결을 끊고 Nordic 라이브러리가 따로 연결해 올린 뒤, 새 이미지 확정까지 확인한다.
+        // 그 동안의 끊김은 무시하고, 끝나면(성공·실패 모두) 다시 연결한다.
+        val smp = isSmpDevice(device)
+        if (smp) smpOtaMac = device.mac
         val ok = device.startOta(
             firmware = firmware,
             onProgress = { _otaProgress.value = it },
@@ -788,18 +942,31 @@ class BleViewModel(application: Application) : AndroidViewModel(application) {
                 _otaProgress.value = null
                 _message.value = if (r.isSuccess) Loc.str(R.string.ble_view_model_11)
                 else Loc.str(R.string.ble_view_model_12, r.exceptionOrNull()?.message)
-                refreshInfo()
+                if (smp) reconnectAfterSmpOta(device) else refreshInfo()
             }
         )
         if (!ok) {
+            if (smp) smpOtaMac = null
             _otaProgress.value = null
             _message.value = Loc.str(R.string.ble_view_model_13)
         }
     }
 
+    /** SMP 업데이트가 끝나면 SDK 연결이 끊겨 있으므로 같은 기기에 다시 연결한다 */
+    private fun reconnectAfterSmpOta(device: Device) {
+        smpOtaMac = null
+        if (_connected.value?.mac == device.mac) {
+            monitorJob?.cancel()
+            _connected.value = null
+        }
+        connectInternal(device, userInitiated = false)
+    }
+
     fun abortOta() {
-        _connected.value?.let { runCatching { it.abortOta() } }
-        _otaProgress.value = null
+        val device = _connected.value
+        device?.let { runCatching { it.abortOta() } }
+        // SMP 는 중지 결과(onResult 실패)가 와서 다시 연결한다. 진행률은 그때 지운다
+        if (device == null || smpOtaMac != device.mac) _otaProgress.value = null
     }
 
     // ── 타임라인 동기화 ──────────────────────────────────────────
