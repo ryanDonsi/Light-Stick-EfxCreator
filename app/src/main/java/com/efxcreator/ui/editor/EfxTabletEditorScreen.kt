@@ -527,6 +527,15 @@ fun EfxTabletEditorScreen(
                                 .firstOrNull { it.id == "builtin_energy" }?.name?.substringBefore(" ("),
                             paletteChoices = paletteSets,
                             onSelectPalette = { set ->
+                                // 이미 타임라인에 놓인 이펙트의 색도 바로 새 팔레트로 바꾼다
+                                // (옛 팔레트 색 → 새 팔레트의 같은 역할 색, 직접 고른 색은 그대로, 실행 취소 가능)
+                                val oldPalette = enginePalette
+                                val newPalette = if (set != null) runCatching {
+                                    com.efxcreator.music.effect.EffectMatchingEngineRouter.createEngine().buildCustomPalette(set)
+                                }.getOrNull() else autoPalette
+                                if (oldPalette != null && newPalette != null) {
+                                    editVm.recolorTimeline(com.efxcreator.model.PaletteRecolor.colorMap(oldPalette, newPalette))
+                                }
                                 // 이 곡의 팔레트 세트를 바꾼다 (라이브러리 칸의 색과 앞으로 넣는 이펙트의 색이 따라간다)
                                 setsVm.rememberSongPalette(projectId, set?.id)
                                 songSetsRev++
